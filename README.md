@@ -1,18 +1,17 @@
-# Kido AutoPlay — Android prototype v0.3
+# Kido AutoPlay — Android prototype v0.4
 
 A small Kotlin Android prototype for experimenting with visual branch detection in Karate Kido. It captures the current screen through an Android `AccessibilityService`, detects brown branch pixels, and sends a tap to the selected side.
 
 > **Prototype warning:** This project is heuristic and not guaranteed to be calibrated for every phone or current game layout. Test in a personal, non-competitive session only. Automated play may violate GAMEE rules; do not use it for leaderboards, reward campaigns, or prize competitions.
 
-## v0.3 changes
+## v0.4 changes
 
-- Restores the stable screenshot-callback processing flow from the first working version.
-- Avoids v0.2's 35 ms screenshot polling, which can trigger Android's `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT` rate-limit response.
-- Uses a 120 ms capture loop, with a retry delay when Android explicitly rate-limits a screenshot request.
-- Reduces the analysis bitmap width to 360 px and reads pixels in bulk for faster detection.
-- Shifts the branch search band moderately down to `0.40f..0.75f`, rather than the very narrow `0.71f..0.82f` band used in v0.2.
+- Keeps the screenshot and tap service flow from the working v0.3 build.
+- Restores a broad branch tracking region (`0.22f..0.80f`) so branches above the player's head are not excluded from detection.
+- Separates *tracking* from *acting*: the detector can see an approaching branch early, but waits until the lowest branch crosses `SWITCH_TRIGGER_Y = 0.44f` before switching sides.
+- Keeps bulk pixel access and the v0.3 capture interval to avoid Android screenshot rate-limit errors.
 
-The search band still needs calibration against a screenshot from the target phone. It is not possible to confirm the exact one-branch timing without that image.
+`SWITCH_TRIGGER_Y` is an initial estimate because the target phone's actual game screenshot has not yet been calibrated. Raise it a little to switch later; lower it to switch earlier. A screenshot showing the player and the branch directly above the head is the best way to set the exact threshold.
 
 ## Build an APK with GitHub Actions
 
@@ -42,7 +41,8 @@ Android requires you to explicitly enable the Accessibility service. The prototy
 
 The color detector is a heuristic, not a trained vision model. Relevant values are in `app/src/main/java/com/example/kidoautoplay/BranchDetector.kt`:
 
-- `TOP_Y`, `BOTTOM_Y`: vertical search band.
+- `TRACK_TOP_Y`, `TRACK_BOTTOM_Y`: vertical region in which branches are tracked.
+- `SWITCH_TRIGGER_Y`: line at which the detector starts switching sides.
 - `TRUNK_HALF_WIDTH`, `OUTER_X`: horizontal search bounds.
 - `WOOD_RUN_MIN`: minimum contiguous wood-colored run.
 - `isWood()`: color threshold.

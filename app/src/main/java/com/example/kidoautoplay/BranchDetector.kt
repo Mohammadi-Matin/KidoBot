@@ -5,33 +5,35 @@ import android.graphics.Color
 import kotlin.math.max
 
 /**
- * Fast, color-based detector for the branch nearest to the player.
+ * Detects the lowest visible branch and waits until it reaches the player's
+ * head-level trigger line before choosing the opposite side.
  *
- * The scan band is shifted slightly lower than the first working prototype.
- * This is intentionally a moderate adjustment, not the very narrow bottom
- * band used by the failed v0.2 build. Calibrate these fractions against a
- * screenshot from the target phone/game layout.
+ * The tracking band is intentionally wider than the action band: branches
+ * above the player are seen early, but they do not cause an early side change.
  */
 object BranchDetector {
     enum class SafeSide { LEFT, RIGHT }
 
-    // Previous working band was 0.32f..0.67f. Shift it down by one row's
-    // approximate spacing while retaining overlap with the old detection area.
-    private const val TOP_Y = 0.40f
-    private const val BOTTOM_Y = 0.75f
+    // Track branches well before they reach the player so none disappear
+    // simply because they are a little higher on the screen.
+    private const val TRACK_TOP_Y = 0.22f
+    private const val TRACK_BOTTOM_Y = 0.80f
+
+    // Only switch when the lowest detected branch reaches this line.
+    // Increase this slightly to switch later; decrease it to switch earlier.
+    // This is an initial estimate and can be calibrated from a gameplay screenshot.
+    private const val SWITCH_TRIGGER_Y = 0.44f
 
     private const val TRUNK_HALF_WIDTH = 0.09f
     private const val OUTER_X = 0.40f
     private const val WOOD_RUN_MIN = 0.105f
+    private const val ROW_TOLERANCE = 4
 
     fun findSafeSide(bitmap: Bitmap): SafeSide? {
         val width = bitmap.width
         val height = bitmap.height
         if (width < 100 || height < 200) return null
 
-        // Read pixels in one native call instead of calling getPixel() in the
-        // innermost loop. This keeps the original detection logic but reduces
-        // per-pixel overhead.
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
 
@@ -45,15 +47,16 @@ object BranchDetector {
         val rightEnd = (centerX + (width * OUTER_X).toInt())
             .coerceIn(0, width - 1)
 
-        val minY = (height * TOP_Y).toInt().coerceIn(0, height - 1)
-        val maxY = (height * BOTTOM_Y).toInt().coerceIn(minY, height - 1)
+        val minY = (height * TRACK_TOP_Y).toInt().coerceIn(0, height - 1)
+        val maxY = (height * TRACK_BOTTOM_Y).toInt().coerceIn(minY, height - 1)
+        val triggerY = (height * SWITCH_TRIGGER_Y).toInt()
         val minRun = (width * WOOD_RUN_MIN).toInt().coerceAtLeast(20)
 
         var selectedY = -1
         var selectedLeft = 0
         var selectedRight = 0
 
-        // As in the original working version, select the lowest detected row.
+        // The largest Y is the lowest/closest branch in the image.
         for (y in minY..maxY step 2) {
             val leftRun = maxRunAroundY(
                 pixels, width, height, y, leftStart, leftEnd, direction = -1
@@ -69,7 +72,10 @@ object BranchDetector {
             }
         }
 
-        if (selectedY < 0) return null
+        // We can see an upcoming branch in the tracking band, but wait until
+        // it reaches head level before changing sides. This prevents the
+        // one-branch-too-early behavior of the original wide action band.
+        if (selectedY < triggerY) return null
 
         val leftDetected = selectedLeft >= minRun
         val rightDetected = selectedRight >= minRun
@@ -79,7 +85,7 @@ object BranchDetector {
             rightDetected && !leftDetected -> SafeSide.LEFT
             leftDetected && rightDetected && selectedLeft > selectedRight * 1.35f -> SafeSide.RIGHT
             leftDetected && rightDetected && selectedRight > selectedLeft * 1.35f -> SafeSide.LEFT
-            else -> null
+            else -> null // Ambiguous frame: do not guess.
         }
     }
 
@@ -94,7 +100,7 @@ object BranchDetector {
     ): Int {
         var best = 0
 
-        for (dy in -4..4) {
+        for (dy in -ROW_TOLERANCE..ROW_TOLERANCE step 2) {
             val row = (y + dy).coerceIn(0, height - 1)
             var run = 0
             var rowBest = 0
