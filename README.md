@@ -1,6 +1,15 @@
-# Kido AutoPlay — Android prototype
+# Kido AutoPlay — Android prototype (v0.2)
 
-A small Kotlin Android prototype that experiments with visual branch detection for Karate Kido. It captures the current screen through an Android `AccessibilityService`, runs a simple color-based detector, and sends a tap to the selected side.
+A small Kotlin Android prototype that experiments with visual branch detection for Karate Kido. It captures the current screen through an Android `AccessibilityService`, runs a lightweight color-based detector, and sends a tap to the selected side.
+
+## Changes in v0.2
+
+- Moved branch decisions lower on the screen. The detector now ignores branches above the near-player decision zone and looks for the closest branch in the lower part of the tree. This is intended to change sides about one branch row later than v0.1.
+- Increased the capture/check frequency from 160 ms to 35 ms. The minimum spacing between accepted taps is now 80 ms, with a shorter 24 ms gesture.
+- Moved screenshot conversion and computer-vision processing to a dedicated background thread, so image analysis does not block the Accessibility service's main thread.
+- Reduced the analysis image width from 420 px to 360 px and optimized pixel access by reading the bitmap into an array once.
+
+> The exact branch row depends on the phone aspect ratio, display scaling, and current game layout. The lower decision zone is a first calibration based on the reported one-row timing issue; a screenshot from the actual game may still be needed for fine adjustment. Android controls screenshot frequency, so the 35 ms loop interval does not guarantee a screenshot every 35 ms.
 
 > **Prototype warning:** This project is not yet calibrated or verified on your phone or the current Telegram game build. The detector is heuristic and may make incorrect decisions. Test only in a personal, non-competitive session. GAMEE may penalize automated play; do not use it for leaderboards, reward campaigns, or prize competitions.
 
@@ -50,9 +59,16 @@ The current image detector uses a simple brown-color heuristic. It is not a robu
 
 Values to inspect in `app/src/main/java/com/example/kidoautoplay/BranchDetector.kt`:
 
-- `TOP_Y`, `BOTTOM_Y`: vertical search band.
+- `ACTION_TOP_Y`: the detector starts acting only when the closest branch enters this lower, near-player zone. Increase it to react later; decrease it to react earlier.
+- `ACTION_BOTTOM_Y`: lower edge of the decision zone.
 - `TRUNK_HALF_WIDTH`, `OUTER_X`: horizontal search bounds around the tree trunk.
 - `WOOD_RUN_MIN`: minimum contiguous wood-colored run.
+
+Speed values are in `KidoAccessibilityService.kt`:
+
+- `loopIntervalMs`: how often the service checks whether a new screenshot can be requested.
+- `minimumTapIntervalMs`: minimum time between taps.
+- `tapDurationMs`: duration of each simulated tap.
 - `isWood()`: color threshold for branch pixels.
 
 Tap coordinates are in `KidoAccessibilityService.kt` (`0.24`, `0.76`, and `0.89` screen fractions). These are provisional and may not match the game layout on every device.
