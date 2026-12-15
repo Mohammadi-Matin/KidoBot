@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Kido AutoPlay</string>
+    <string name="accessibility_description">Local game-screen reader and tap controller for personal testing.</string>
+</resources>
