@@ -5,55 +5,55 @@ import android.graphics.Color
 import kotlin.math.max
 
 /**
- * Lightweight detector for the branch closest to the player.
+ * Fast, color-based detector for the branch nearest to the player.
  *
- * Compared with the first prototype, the decision window is lower on the screen.
- * This delays the side change until the branch is approximately one row above
- * the player instead of reacting while it is still two rows away.
- *
- * The exact vertical fractions can vary by device and game layout, so they are
- * intentionally kept together here for easy calibration.
+ * The scan band is shifted slightly lower than the first working prototype.
+ * This is intentionally a moderate adjustment, not the very narrow bottom
+ * band used by the failed v0.2 build. Calibrate these fractions against a
+ * screenshot from the target phone/game layout.
  */
 object BranchDetector {
     enum class SafeSide { LEFT, RIGHT }
 
-    // Only react in the near-player zone. The old prototype stopped at 0.67f,
-    // which caused it to choose the next side about one branch row too early.
-    private const val ACTION_TOP_Y = 0.71f
-    private const val ACTION_BOTTOM_Y = 0.82f
+    // Previous working band was 0.32f..0.67f. Shift it down by one row's
+    // approximate spacing while retaining overlap with the old detection area.
+    private const val TOP_Y = 0.40f
+    private const val BOTTOM_Y = 0.75f
 
-    // Search between the trunk and the outer part of each branch.
-    private const val TRUNK_HALF_WIDTH = 0.085f
-    private const val OUTER_X = 0.43f
-    private const val WOOD_RUN_MIN = 0.095f
-    private const val ROW_TOLERANCE = 2
+    private const val TRUNK_HALF_WIDTH = 0.09f
+    private const val OUTER_X = 0.40f
+    private const val WOOD_RUN_MIN = 0.105f
 
     fun findSafeSide(bitmap: Bitmap): SafeSide? {
         val width = bitmap.width
         val height = bitmap.height
         if (width < 100 || height < 200) return null
 
-        // Read pixels in one operation; repeated Bitmap.getPixel() calls were
-        // one of the larger costs in the original detector.
+        // Read pixels in one native call instead of calling getPixel() in the
+        // innermost loop. This keeps the original detection logic but reduces
+        // per-pixel overhead.
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
 
         val centerX = width / 2
-        val leftStart = (centerX - width * TRUNK_HALF_WIDTH).toInt().coerceIn(0, width - 1)
-        val leftEnd = (centerX - width * OUTER_X).toInt().coerceIn(0, width - 1)
-        val rightStart = (centerX + width * TRUNK_HALF_WIDTH).toInt().coerceIn(0, width - 1)
-        val rightEnd = (centerX + width * OUTER_X).toInt().coerceIn(0, width - 1)
+        val leftStart = (centerX - (width * TRUNK_HALF_WIDTH).toInt())
+            .coerceIn(0, width - 1)
+        val leftEnd = (centerX - (width * OUTER_X).toInt())
+            .coerceIn(0, width - 1)
+        val rightStart = (centerX + (width * TRUNK_HALF_WIDTH).toInt())
+            .coerceIn(0, width - 1)
+        val rightEnd = (centerX + (width * OUTER_X).toInt())
+            .coerceIn(0, width - 1)
 
-        val minY = (height * ACTION_TOP_Y).toInt().coerceIn(0, height - 1)
-        val maxY = (height * ACTION_BOTTOM_Y).toInt().coerceIn(minY, height - 1)
-        val minRun = (width * WOOD_RUN_MIN).toInt().coerceAtLeast(24)
+        val minY = (height * TOP_Y).toInt().coerceIn(0, height - 1)
+        val maxY = (height * BOTTOM_Y).toInt().coerceIn(minY, height - 1)
+        val minRun = (width * WOOD_RUN_MIN).toInt().coerceAtLeast(20)
 
         var selectedY = -1
         var selectedLeft = 0
         var selectedRight = 0
 
-        // The lowest branch inside the near-player window is the next one to
-        // react to. Branches higher up are deliberately ignored.
+        // As in the original working version, select the lowest detected row.
         for (y in minY..maxY step 2) {
             val leftRun = maxRunAroundY(
                 pixels, width, height, y, leftStart, leftEnd, direction = -1
@@ -77,8 +77,8 @@ object BranchDetector {
         return when {
             leftDetected && !rightDetected -> SafeSide.RIGHT
             rightDetected && !leftDetected -> SafeSide.LEFT
-            leftDetected && rightDetected && selectedLeft > selectedRight * 1.20f -> SafeSide.RIGHT
-            leftDetected && rightDetected && selectedRight > selectedLeft * 1.20f -> SafeSide.LEFT
+            leftDetected && rightDetected && selectedLeft > selectedRight * 1.35f -> SafeSide.RIGHT
+            leftDetected && rightDetected && selectedRight > selectedLeft * 1.35f -> SafeSide.LEFT
             else -> null
         }
     }
@@ -94,34 +94,31 @@ object BranchDetector {
     ): Int {
         var best = 0
 
-        for (dy in -ROW_TOLERANCE..ROW_TOLERANCE step 2) {
+        for (dy in -4..4) {
             val row = (y + dy).coerceIn(0, height - 1)
-            val from: Int
-            val to: Int
-            val step: Int
-
-            if (direction < 0) {
-                from = startX.coerceAtMost(width - 1)
-                to = endX.coerceAtLeast(0)
-                step = -1
-            } else {
-                from = startX.coerceAtLeast(0)
-                to = endX.coerceAtMost(width - 1)
-                step = 1
-            }
-
             var run = 0
             var rowBest = 0
-            var x = from
-            while (if (step < 0) x >= to else x <= to) {
-                if (isWood(pixels[row * width + x])) {
-                    run++
-                } else {
-                    rowBest = max(rowBest, run)
-                    run = 0
+
+            if (direction < 0) {
+                for (x in startX downTo endX) {
+                    if (isWood(pixels[row * width + x])) {
+                        run++
+                    } else {
+                        rowBest = max(rowBest, run)
+                        run = 0
+                    }
                 }
-                x += step
+            } else {
+                for (x in startX..endX) {
+                    if (isWood(pixels[row * width + x])) {
+                        run++
+                    } else {
+                        rowBest = max(rowBest, run)
+                        run = 0
+                    }
+                }
             }
+
             best = max(best, max(rowBest, run))
         }
 
