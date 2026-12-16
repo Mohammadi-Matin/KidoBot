@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- tree trunk -->
+    <path
+        android:fillColor="#A35A2F"
+        android:pathData="M44,26 L64,26 L64,82 L44,82 Z" />
+    <!-- branch on the right -->
+    <path
+        android:fillColor="#A35A2F"
+        android:pathData="M64,40 L84,40 L84,52 L64,52 Z" />
+    <!-- chop slash -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,70 L30,64 L58,56 L52,64 Z" />
+</vector>

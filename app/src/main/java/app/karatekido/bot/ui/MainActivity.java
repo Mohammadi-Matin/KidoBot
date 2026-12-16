@@ -1,0 +1,237 @@
+package app.karatekido.bot.ui;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.List;
+import java.util.Locale;
+
+import app.karatekido.bot.platform.BotAccessibilityService;
+import app.karatekido.bot.platform.BotLog;
+import app.karatekido.bot.platform.BotStatus;
+import app.karatekido.bot.platform.TelegramPackages;
+
+/** Start/stop, permission status, live bot state, statistics and log. */
+public class MainActivity extends Activity {
+
+    private static final long REFRESH_MS = 400;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private TextView statusView;
+    private TextView statsView;
+    private TextView logView;
+    private TextView hintView;
+    private Button startButton;
+    private Button stopButton;
+
+    private final Runnable refresh = new Runnable() {
+        @Override
+        public void run() {
+            render();
+            ui.postDelayed(this, REFRESH_MS);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        final int pad = Ui.dp(this, 16);
+
+        final LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        col.addView(Ui.text(this, "KarateKidoBot", 24, true));
+        col.addView(Ui.text(this, "Plays Karate Kido inside Telegram using the original KarateKidoBot "
+                + "algorithm. Needs the accessibility service (screenshots + taps).", 13, false),
+                Ui.matchWrap(this, 4));
+
+        statusView = Ui.text(this, "", 15, false);
+        col.addView(statusView, Ui.matchWrap(this, 16));
+
+        hintView = Ui.text(this, "", 13, false);
+        col.addView(hintView, Ui.matchWrap(this, 8));
+
+        startButton = Ui.button(this, "Start Bot", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onStartClicked();
+            }
+        });
+        stopButton = Ui.button(this, "Stop Bot", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final BotAccessibilityService s = BotAccessibilityService.getInstance();
+                if (s != null) {
+                    s.stopBot("Stopped by user.");
+                }
+            }
+        });
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        row.addView(startButton, half);
+        row.addView(stopButton, half);
+        col.addView(row, Ui.matchWrap(this, 8));
+
+        col.addView(Ui.button(this, "Open Telegram", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openTelegram();
+            }
+        }), Ui.matchWrap(this, 0));
+        col.addView(Ui.button(this, "Calibrate (layout, taps, colours)", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, CalibrationActivity.class));
+            }
+        }), Ui.matchWrap(this, 0));
+        col.addView(Ui.button(this, "Accessibility settings", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            }
+        }), Ui.matchWrap(this, 0));
+        col.addView(Ui.button(this, "App info (\"Allow restricted settings\")", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        }), Ui.matchWrap(this, 0));
+
+        col.addView(Ui.text(this, "Statistics", 16, true), Ui.matchWrap(this, 16));
+        statsView = Ui.text(this, "", 14, false);
+        col.addView(statsView, Ui.matchWrap(this, 4));
+
+        col.addView(Ui.text(this, "Log", 16, true), Ui.matchWrap(this, 16));
+        logView = Ui.text(this, "", 12, false);
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        col.addView(logView, Ui.matchWrap(this, 4));
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.addView(col);
+        scroll.setFillViewport(true);
+        Ui.applySystemBarPadding(scroll, pad);
+        scroll.setClipToPadding(false);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ui.post(refresh);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(refresh);
+        super.onPause();
+    }
+
+    private void onStartClicked() {
+        final BotAccessibilityService s = BotAccessibilityService.getInstance();
+        if (s == null) {
+            Toast.makeText(this, "Enable the KarateKidoBot accessibility service first.",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        s.startBot();
+        Toast.makeText(this, "Bot armed. Switch to Telegram and open the game.", Toast.LENGTH_LONG).show();
+    }
+
+    private void openTelegram() {
+        final PackageManager pm = getPackageManager();
+        for (String pkg : TelegramPackages.PACKAGES) {
+            final Intent i = pm.getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                startActivity(i);
+                return;
+            }
+        }
+        Toast.makeText(this, "No supported Telegram app found.", Toast.LENGTH_LONG).show();
+    }
+
+    private static String sideName(int side) {
+        return side == 0 ? "LEFT" : side == 1 ? "RIGHT" : "-";
+    }
+
+    private static String yesNo(boolean b) {
+        return b ? "yes" : "no";
+    }
+
+    private void render() {
+        final BotStatus s = BotStatus.get();
+        final boolean serviceUp = BotAccessibilityService.getInstance() != null;
+
+        statusView.setText(String.format(Locale.US,
+                "Accessibility service: %s\n"
+                        + "Screenshot API: Android %s (API %d) - %s\n"
+                        + "Telegram in foreground: %s\n"
+                        + "Bot state: %s\n"
+                        + "Game marker detected: %s\n"
+                        + "Player side (bot state): %s   Danger seen: %s\n"
+                        + "Last action: %s\n"
+                        + "Message: %s",
+                serviceUp ? "ENABLED" : "NOT ENABLED",
+                Build.VERSION.RELEASE, Build.VERSION.SDK_INT, "supported",
+                yesNo(s.telegramForeground),
+                s.state.label,
+                yesNo(s.gameDetected),
+                sideName(s.side), yesNo(s.dangerSeen),
+                s.lastAction,
+                s.message));
+
+        if (!serviceUp) {
+            hintView.setText("The service is off. Open Accessibility settings and enable \"KarateKidoBot\". "
+                    + "On Android 13+ you must first allow restricted settings: App info, then the "
+                    + "three-dot menu, then \"Allow restricted settings\".");
+        } else if (s.isRunning()) {
+            hintView.setText("Running. Press Volume Down at any time to stop.");
+        } else {
+            hintView.setText("Ready. Calibrate once, then press Start Bot and open the game in Telegram.");
+        }
+
+        startButton.setEnabled(!s.isRunning());
+        stopButton.setEnabled(s.isRunning());
+
+        final long sec = s.runtimeMs / 1000;
+        statsView.setText(String.format(Locale.US,
+                "Run time: %d:%02d\n"
+                        + "Frames analysed: %d   (%.1f per second)\n"
+                        + "Screenshot errors: %d   (rate-limit back-offs: %d)\n"
+                        + "Screenshot spacing: %d ms\n"
+                        + "Avg screenshot latency: %.0f ms   Avg analysis: %.1f ms\n"
+                        + "Taps: %d left, %d right   Side switches: %d\n"
+                        + "Tap failures: %d",
+                sec / 60, sec % 60,
+                s.frames, s.framesPerSecond,
+                s.frameErrors, s.backoffs,
+                s.captureIntervalMs,
+                s.avgScreenshotMs, s.avgAnalysisMs,
+                s.leftTaps, s.rightTaps, s.sideSwitches,
+                s.tapFailures));
+
+        final List<String> lines = BotLog.snapshot();
+        final StringBuilder sb = new StringBuilder();
+        final int from = Math.max(0, lines.size() - 14);
+        for (int i = from; i < lines.size(); i++) {
+            sb.append(lines.get(i)).append('\n');
+        }
+        logView.setText(sb.length() == 0 ? "(empty)" : sb.toString().trim());
+    }
+}

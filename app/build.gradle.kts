@@ -1,50 +1,35 @@
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+    id("com.android.application")
 }
 
 android {
-    namespace = "com.karatekido.bot"
-    compileSdk = 34
+    namespace = "app.karatekido.bot"
+    compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.karatekido.bot"
-        minSdk = 24
-        targetSdk = 34
+        applicationId = "app.karatekido.bot"
+        // minSdk is 30 (not 26) on purpose: AccessibilityService.takeScreenshot()
+        // - the only non-root, non-MediaProjection screenshot API - was added in
+        // Android 11 (API 30). See README "Android version restrictions".
+        minSdk = 30
+        targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionName = "1.0.0"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
         }
     }
+
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
-    }
-    kotlinOptions {
-        jvmTarget = "1.8"
-    }
-    buildFeatures {
-        viewBinding = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
+    // No runtime dependencies on purpose: plain framework APIs only.
+    testImplementation("junit:junit:4.13.2")
 }

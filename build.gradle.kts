@@ -1,4 +1,4 @@
+// Top-level build file. Plugin versions are declared here, applied in :app.
 plugins {
-    alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.kotlin.android) apply false
+    id("com.android.application") version "8.7.3" apply false
 }

@@ -1,32 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        No <uses-permission> entries are needed: gestures, screenshots and window info all come
+        from the accessibility service that the user enables explicitly. In particular the app does
+        NOT request INTERNET - nothing leaves the device.
+    -->
+
+    <!-- Android 11+ package visibility: lets the "Open Telegram" button find the installed client. -->
+    <queries>
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.telegram.messenger.beta" />
+        <package android:name="org.telegram.plus" />
+        <package android:name="org.thunderdog.challegram" />
+    </queries>
 
     <application
-        android:allowBackup="true"
-        android:icon="@drawable/ic_bot_launcher"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_bot_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.KarateKidoBot"
-        tools:targetApi="31">
-        
+        android:theme="@style/AppTheme">
+
         <activity
-            android:name=".MainActivity"
-            android:exported="true">
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <!-- configChanges: keep the unsaved slider values when the phone is rotated. -->
+        <activity
+            android:name=".ui.CalibrationActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
+
         <service
-            android:name=".service.KarateKidoAccessibilityService"
-            android:exported="false"
+            android:name=".platform.BotAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -35,7 +51,5 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
-
     </application>
-
 </manifest>

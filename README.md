@@ -1,28 +1,117 @@
-# KarateKidoBot-Android
+# KarateKidoBot - Android port
 
-## Project Overview
-KarateKidoBot is an Android application that uses an Accessibility Service to automate interactions in the KarateKido game.
+Native Android port of [dyigitpolat/KarateKidoBot](https://github.com/dyigitpolat/KarateKidoBot), a bot for the
+**Karate Kido** game (Gamee) inside **Telegram**. The original desktop decision algorithm is reused
+unchanged; only screenshot capture and input were replaced by Android equivalents.
+No root, no MediaProjection, no WebView, no network permission.
 
-## How to Build
-1. Open the project in Android Studio.
-2. Sync Gradle files.
-3. Build > Make Project.
+> **Read this first - honest expectations**
+> * The original's pixel coordinates belong to the author's **1920x1080 desktop** layout. On a phone the
+>   game is laid out differently, so a **one-time calibration** (built into the app) is required.
+> * Android allows only about **3 screenshots per second**; the original looped at screen-capture speed and tapped every
+>   120-130 ms. The port therefore taps **once per fresh frame** (roughly 2-3 taps/s). It is safe, but slower than the desktop bot.
+> * This code was compiled and unit-tested against the Android API, but **has not been run on a physical device** by the author of
+>   this port. See [Verification status](#verification-status).
 
-## GitHub Actions and APK Download
-This project includes a GitHub Actions workflow to build the APK automatically.
+## Get the APK (no Android Studio needed)
 
-### Pushing to GitHub
-1. Initialize git repository: `git init`, `git add .`, `git commit -m "Initial commit"`.
-2. Create a new repository on GitHub.
-3. Add remote: `git remote add origin <your-repo-url>`.
-4. Push code: `git push -u origin main`.
+1. Create a new GitHub repository and upload the **contents** of this project (so `app/`, `.github/`, `gradle/`, ... are at the repo root)
+   to the `main` branch. Tip: the `.github` folder is hidden in Finder/Explorer; with git it is simply `git add -A`.
+2. Open **Actions** -> **Android Build** -> latest run (it starts automatically on push; or press *Run workflow*).
+3. When it is green, scroll to **Artifacts** and download **`KarateKidoBot-Android-APK`**. Unzip it to get `app-debug.apk`.
+4. Copy it to the phone and install it (allow "install unknown apps" for your file manager/browser).
 
-### Downloading the Built APK
-1. Go to the "Actions" tab in your GitHub repository.
-2. Select the latest workflow run.
-3. Scroll down to the "Artifacts" section.
-4. Download the "app-debug" artifact. This contains the built APK file.
+If the run is red, open the failed step: compile errors and test failures stop the job before the APK is built.
 
-## Persian Documentation
-### راهنمای استفاده
-این پروژه به صورت خودکار توسط GitHub Actions بیلد می‌شود. برای دانلود فایل APK، به تب Actions در گیت‌هاب رفته و از بخش Artifacts دانلود کنید.
+## First-time setup on the phone (Android 11+)
+
+1. Open the app. Tap **App info ("Allow restricted settings")** -> three-dot menu -> **Allow restricted settings**
+   (Android 13+ blocks accessibility for sideloaded apps until you do this).
+2. Tap **Accessibility settings** -> **KarateKidoBot** -> turn it on. The main screen should say *ENABLED*.
+3. **Calibrate** (once per orientation):
+   * Open Karate Kido in Telegram so the tree and player are visible.
+   * In the app: **Calibrate** -> **Capture in 8 s**, switch to Telegram, wait, come back.
+   * Green = left lane, blue = right lane (x=920 / x=994 of the original), thick red = danger window (should sit just above the
+     player's head), thin line above = look-ahead window, yellow dots = pixels counted as wood, magenta ring = "game running" marker
+     (the line below the image must say **MATCH**), orange crosses = tap positions.
+   * Adjust scale / X / Y offset until the lanes line up with the tree, set tap positions, **Save**.
+4. Press **Start Bot**, switch to Telegram, start the game. The bot acts only while Telegram is in the foreground **and** the marker pixel matches.
+
+**Stopping:** Stop Bot button, **Volume Down** (emergency stop), leaving Telegram (stops after 4 s), or game over (stops after 3 s without the marker).
+
+## How the original algorithm maps to the port
+
+| Original (`BotDriver.java`) | Port |
+|---|---|
+| `state` 0/1, `prev1`, `prev2`, `press` | `core/KarateKidoLogic` (same names/semantics) |
+| `isWood`, `checkDanger` (y 583..622), `checkFast` (y 436..585), columns 920/994 | same code, same ranges, `core/OriginalConstants` |
+| 250 ms hysteresis, 130/120 ms periods, strict `>` | identical |
+| `press = now` after the 20 ms key hold | `press = now + 20` (`KEY_HOLD_MS`) |
+| marker (1000,133) == (44,55,64) | `isGameMarker` |
+| `getPixelColor(x,y)` on a 1920x1080 image | `PixelSource` -> `BitmapPixelSource` + `ScreenMapping` |
+| `Robot.keyPress(LEFT/RIGHT)` | tap gesture on the left/right side (`TouchExecutor`) |
+
+Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
+
+### Deliberate changes (all documented, none touch the decision rules)
+
+1. **Colour tolerance** (default 10 per channel; set 0 for the original's exact match). Screenshots are resampled by the game's canvas
+   scaling, so exact matching is fragile.
+2. **Coordinate mapping.** Reference 1920x1080 coordinates are mapped to the screenshot (default: fit height, centred), adjustable by calibration.
+3. **One tap per fresh frame** instead of tapping at 120-130 ms intervals without new information (blind taps could let an unseen
+   branch reach the player). The 120/130 ms periods and 250 ms hysteresis are still evaluated exactly as in the original.
+4. **Platform safety stops**: Telegram left the foreground, marker lost for 3 s after having been seen (game over), marker never seen
+   within 60 s, repeated screenshot/gesture failures.
+5. Unused reads of pixels `p` and `q` in the original were dropped.
+6. The original does not detect the player; neither does the port (side = state variable).
+
+## Android version restrictions
+
+* **minSdk 30 (Android 11), not 26.** `AccessibilityService.takeScreenshot()` - the only non-root screenshot API besides
+  MediaProjection - exists from API 30. On 8-10 the app could install but never see the screen, so it is not offered there.
+  (Supporting 26-29 would require MediaProjection and a foreground service.)
+* Screenshots are rate limited (~333 ms). The port starts at 340 ms, widens on `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`,
+  retries with exponential delay, and gives up after 20 consecutive failures.
+* Android 13+: *Allow restricted settings* is required for sideloaded accessibility apps.
+* Windows flagged `FLAG_SECURE` cannot be captured. Telegram may do this with some passcode/privacy settings.
+* Android 15 edge-to-edge is handled (insets padding). Rotation is handled per screenshot; layouts are stored per orientation.
+* The accessibility service reads only the foreground package name. `canRetrieveWindowContent` is needed for that call; no text is read.
+  Enabling an accessibility service can make some WebViews build accessibility trees, which may cost a little performance.
+
+## Project layout
+
+```
+app/src/main/java/app/karatekido/bot/{core,platform,ui}
+app/src/main/res, AndroidManifest.xml     accessibility config: res/xml/accessibility_service_config.xml
+app/src/test/java/...                     25 JUnit tests
+original/BotDriver.java                   the untouched original source
+tools/differential-test/                  original-vs-port equivalence test (run.sh)
+docs/ANALYSIS.md                          technical analysis of the original
+.github/workflows/android-build.yml       CI: tests + debug APK + artifact
+```
+
+## Verification status
+
+Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aapt`):
+* All Java sources **compile** against the Android API with `-Xlint:all`, no warnings.
+* **25 unit tests pass** (algorithm boundaries, hysteresis, periods, mapping, back-off).
+* **Differential test**: original loop (mechanically adapted to a fake `Robot` + simulated clock) vs. the port: identical key presses and
+  timing over 300 random runs x 2000 frames (123,907 presses). It also caught and fixed one fidelity bug (`press` timestamp).
+* Manifest and resources **link** with `aapt` against the framework; accessibility attributes resolve.
+* Workflow passes `actionlint`; AGP 8.7.3 / Gradle 8.9 / JDK 17 / API 35 match Google's compatibility table.
+
+**Not done** (environment blocked Gradle/Google Maven downloads and has no device):
+* No Gradle build and no APK were produced here - the first real build happens in GitHub Actions.
+* No run on a device or emulator: game-marker colour, lane positions, tap behaviour and actual speed in Telegram are **unverified**.
+
+## Troubleshooting
+
+* *Marker says NO MATCH* after aligning lanes: raise tolerance, or the game skin differs from the original author's; re-align scale/offsets.
+* *Bot never taps*: Telegram not recognised (add its package to `TelegramPackages`), service not enabled, or marker not matching.
+* *Many back-offs*: the device enforces a longer screenshot interval; it adapts automatically.
+* Logcat tag: `KarateKidoBot`.
+
+## Credits and notes
+
+Algorithm by the author of the original repository (no licence file was included in the provided snapshot; check with the author before
+redistributing publicly). Automated play may violate a game's rules or leaderboard terms; use responsibly.

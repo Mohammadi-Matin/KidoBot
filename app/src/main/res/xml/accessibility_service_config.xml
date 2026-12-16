@@ -1,7 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    canTakeScreenshot        -> AccessibilityService.takeScreenshot()      (API 30+)
+    canPerformGestures       -> AccessibilityService.dispatchGesture()     (API 24+)
+    canRetrieveWindowContent -> getRootInActiveWindow(), used ONLY to read the package name
+                                of the foreground window (is Telegram on top?)
+    canRequestFilterKeyEvents-> Volume Down acts as an emergency stop while the bot runs
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
+    android:accessibilityFlags="flagRequestFilterKeyEvents"
+    android:canPerformGestures="true"
+    android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="true"
-    android:description="@string/app_name" />
+    android:canTakeScreenshot="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="app.karatekido.bot.ui.MainActivity" />
