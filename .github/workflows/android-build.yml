@@ -29,8 +29,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # The action's default package list ("tools platform-tools") fails because the legacy
+      # "tools" package no longer exists, so the list is given explicitly.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
 
       - name: Set up Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
