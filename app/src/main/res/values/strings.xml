@@ -1,4 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Kido AutoPlay</string>
-    <string name="accessibility_description">Local game-screen reader and tap controller for personal testing.</string>
+    <string name="app_name">KarateKidoBot</string>
 </resources>

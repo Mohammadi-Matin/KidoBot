@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application
-        android:allowBackup="false"
-        android:label="Kido AutoPlay"
-        android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_bot_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_bot_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.KarateKidoBot"
+        tools:targetApi="31">
+        
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -16,16 +25,17 @@
         </activity>
 
         <service
-            android:name=".KidoAccessibilityService"
-            android:exported="true"
-            android:label="Kido AutoPlay control"
+            android:name=".service.KarateKidoAccessibilityService"
+            android:exported="false"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
             <meta-data
                 android:name="android.accessibilityservice"
-                android:resource="@xml/kido_accessibility_service" />
+                android:resource="@xml/accessibility_service_config" />
         </service>
+
     </application>
+
 </manifest>
