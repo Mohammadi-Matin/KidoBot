@@ -70,6 +70,10 @@ public final class BotSettings {
                 .apply();
     }
 
+    /** Package of a Telegram fork learned during calibration ("" = none). */
+    public String getTargetPackage() { return prefs.getString("target_pkg", ""); }
+    public void setTargetPackage(String pkg) { prefs.edit().putString("target_pkg", pkg).apply(); }
+
     public void setTolerance(int tolerance) { prefs.edit().putInt("tolerance", tolerance).apply(); }
     public void setTapDurationMs(int ms) { prefs.edit().putInt("tap_ms", ms).apply(); }
 

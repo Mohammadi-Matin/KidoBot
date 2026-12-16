@@ -98,7 +98,7 @@ public class BotAccessibilityService extends AccessibilityService implements Bot
     // ---- BotEngine.Host --------------------------------------------------------------------
 
     @Override
-    public boolean isTelegramForeground() {
+    public String foregroundPackage() {
         String pkg = null;
         AccessibilityNodeInfo root = null;
         try {
@@ -113,10 +113,18 @@ public class BotAccessibilityService extends AccessibilityService implements Bot
                 root.recycle();
             }
         }
-        if (pkg == null) {
-            pkg = lastEventPackage;
-        }
-        return TelegramPackages.isTelegram(pkg);
+        return pkg != null ? pkg : lastEventPackage;
+    }
+
+    @Override
+    public String ownPackage() {
+        return getPackageName();
+    }
+
+    @Override
+    public int[] screenSize() {
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new int[]{dm.widthPixels, dm.heightPixels};
     }
 
     // ---- API for the UI ----------------------------------------------------------------------
@@ -135,6 +143,14 @@ public class BotAccessibilityService extends AccessibilityService implements Bot
 
     public boolean isBotRunning() {
         return engine != null && engine.isRunning();
+    }
+
+    public void tapTest(long delayMs, DebugFrameListener listener) {
+        if (engine != null) {
+            engine.tapTest(delayMs, listener);
+        } else {
+            listener.onResult(false, "Service not ready.");
+        }
     }
 
     public void captureDebugFrame(long delayMs, DebugFrameListener listener) {

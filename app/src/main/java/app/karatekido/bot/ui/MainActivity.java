@@ -22,6 +22,7 @@ import java.util.Locale;
 import app.karatekido.bot.platform.BotAccessibilityService;
 import app.karatekido.bot.platform.BotLog;
 import app.karatekido.bot.platform.BotStatus;
+import app.karatekido.bot.platform.DebugFrameListener;
 import app.karatekido.bot.platform.TelegramPackages;
 
 /** Start/stop, permission status, live bot state, statistics and log. */
@@ -93,6 +94,12 @@ public class MainActivity extends Activity {
                 openTelegram();
             }
         }), Ui.matchWrap(this, 0));
+        col.addView(Ui.button(this, "Tap test (6 taps in 5 s, bot off)", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runTapTest();
+            }
+        }), Ui.matchWrap(this, 0));
         col.addView(Ui.button(this, "Calibrate (layout, taps, colours)", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -154,6 +161,26 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Bot armed. Switch to Telegram and open the game.", Toast.LENGTH_LONG).show();
     }
 
+    private void runTapTest() {
+        final BotAccessibilityService s = BotAccessibilityService.getInstance();
+        if (s == null) {
+            Toast.makeText(this, "Enable the accessibility service first.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Open the game in Telegram now. 6 taps start in 5 s.", Toast.LENGTH_LONG).show();
+        s.tapTest(5000, new DebugFrameListener() {
+            @Override
+            public void onResult(final boolean ok, final String message) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
     private void openTelegram() {
         final PackageManager pm = getPackageManager();
         for (String pkg : TelegramPackages.PACKAGES) {
@@ -181,7 +208,7 @@ public class MainActivity extends Activity {
         statusView.setText(String.format(Locale.US,
                 "Accessibility service: %s\n"
                         + "Screenshot API: Android %s (API %d) - %s\n"
-                        + "Telegram in foreground: %s\n"
+                        + "Telegram in foreground: %s   (app seen: %s)\n"
                         + "Bot state: %s\n"
                         + "Game marker detected: %s\n"
                         + "Player side (bot state): %s   Danger seen: %s\n"
@@ -189,9 +216,11 @@ public class MainActivity extends Activity {
                         + "Message: %s",
                 serviceUp ? "ENABLED" : "NOT ENABLED",
                 Build.VERSION.RELEASE, Build.VERSION.SDK_INT, "supported",
-                yesNo(s.telegramForeground),
+                yesNo(s.telegramForeground), s.foregroundPackage,
                 s.state.label,
-                yesNo(s.gameDetected),
+                yesNo(s.gameDetected) + (s.markerRgb < 0 ? "" : String.format(Locale.US,
+                        "  (marker pixel now rgb(%d,%d,%d), needs 44,55,64)",
+                        (s.markerRgb >> 16) & 255, (s.markerRgb >> 8) & 255, s.markerRgb & 255)),
                 sideName(s.side), yesNo(s.dangerSeen),
                 s.lastAction,
                 s.message));

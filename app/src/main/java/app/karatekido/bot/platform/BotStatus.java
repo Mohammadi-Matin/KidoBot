@@ -23,6 +23,10 @@ public final class BotStatus {
     public State state = State.IDLE;
     public String message = "Not running.";
     public boolean telegramForeground;
+    /** Package name of the app currently in the foreground, as the bot sees it. */
+    public String foregroundPackage = "-";
+    /** Colour (0xRRGGBB) at the game-marker probe in the last frame, -1 if none yet. */
+    public int markerRgb = -1;
     public boolean gameDetected;
     /** -1 unknown, 0 left, 1 right (the original's {@code state} variable). */
     public int side = -1;
@@ -65,6 +69,8 @@ public final class BotStatus {
         c.state = state;
         c.message = message;
         c.telegramForeground = telegramForeground;
+        c.foregroundPackage = foregroundPackage;
+        c.markerRgb = markerRgb;
         c.gameDetected = gameDetected;
         c.side = side;
         c.dangerSeen = dangerSeen;

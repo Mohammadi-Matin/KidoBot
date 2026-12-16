@@ -106,6 +106,12 @@ Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aap
 
 ## Troubleshooting
 
+* *Calibration works but nothing is tapped in the game*: look at the main screen while the bot runs.
+  `app seen:` must be your Telegram. If it shows another package (Telegram fork), open the game in that app,
+  run **Calibrate -> Capture** inside it (the app learns the package), then Start again.
+  `marker pixel now` must be close to rgb(44,55,64); if not, the bot deliberately does not tap (re-align in Calibrate, raise tolerance).
+  Use **Tap test** to check that taps reach the game independently of the bot.
+
 * *Marker says NO MATCH* after aligning lanes: raise tolerance, or the game skin differs from the original author's; re-align scale/offsets.
 * *Bot never taps*: Telegram not recognised (add its package to `TelegramPackages`), service not enabled, or marker not matching.
 * *Many back-offs*: the device enforces a longer screenshot interval; it adapts automatically.

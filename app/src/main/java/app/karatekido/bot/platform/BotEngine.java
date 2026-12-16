@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 
 import app.karatekido.bot.core.CaptureBackoff;
 import app.karatekido.bot.core.KarateKidoLogic;
+import app.karatekido.bot.core.OriginalConstants;
 import app.karatekido.bot.core.ScreenMapping;
 
 /**
@@ -30,7 +31,13 @@ final class BotEngine {
 
     /** What the engine needs from the surrounding service. */
     interface Host {
-        boolean isTelegramForeground();
+        /** Package name of the app in the foreground, or null if unknown. */
+        String foregroundPackage();
+
+        String ownPackage();
+
+        /** Current screen size in pixels {width, height}. */
+        int[] screenSize();
     }
 
     // ---- safety timeouts (platform behaviour, not part of the original algorithm) ----------
@@ -152,8 +159,16 @@ final class BotEngine {
                     @Override
                     public void onFrame(Bitmap bitmap, long latencyMs) {
                         DebugFrameStore.set(bitmap);
+                        final String pkg = host.foregroundPackage();
+                        String learnedMsg = "";
+                        if (pkg != null && !pkg.equals(host.ownPackage())
+                                && !pkg.equals("com.android.systemui")
+                                && !TelegramPackages.isTelegram(pkg)) {
+                            settings.setTargetPackage(pkg);
+                            learnedMsg = " Learned target app: " + pkg + ".";
+                        }
                         listener.onResult(true, "Captured " + bitmap.getWidth() + "x" + bitmap.getHeight()
-                                + " (" + latencyMs + " ms).");
+                                + " (" + latencyMs + " ms)." + learnedMsg);
                     }
 
                     @Override
@@ -164,6 +179,63 @@ final class BotEngine {
                 });
             }
         }, delayMs);
+    }
+
+    /** Telegram (official clients) or the app learned during calibration. */
+    private boolean isTarget(String pkg) {
+        if (pkg == null) {
+            return false;
+        }
+        if (TelegramPackages.isTelegram(pkg)) {
+            return true;
+        }
+        final String learned = settings.getTargetPackage();
+        return !learned.isEmpty() && learned.equals(pkg);
+    }
+
+    /**
+     * Diagnostic: after a delay, sends 6 alternating left/right taps (no screenshots, no algorithm)
+     * so the user can see whether taps reach the game at all.
+     */
+    void tapTest(long delayMs, final DebugFrameListener listener) {
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (running) {
+                    listener.onResult(false, "Stop the bot first.");
+                    return;
+                }
+                final int[] size = host.screenSize();
+                runTapTest(size[0], size[1], 0, 6, listener);
+            }
+        }, delayMs);
+    }
+
+    private void runTapTest(final int w, final int h, final int i, final int total,
+                            final DebugFrameListener listener) {
+        if (i >= total) {
+            listener.onResult(true, "Tap test finished: " + total + " taps sent (left/right alternating).");
+            return;
+        }
+        final boolean left = i % 2 == 0;
+        final float x = (left ? settings.getTapLeftXPercent() : settings.getTapRightXPercent()) / 100f * w;
+        final float y = settings.getTapYPercent() / 100f * h;
+        BotLog.i("Tap test " + (i + 1) + "/" + total + (left ? " LEFT" : " RIGHT")
+                + " at " + Math.round(x) + "," + Math.round(y));
+        final boolean accepted = touch.tap(x, y, settings.getTapDurationMs(), handler, new TouchExecutor.Result() {
+            @Override
+            public void onDone(boolean completed) {
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        runTapTest(w, h, i + 1, total, listener);
+                    }
+                }, 500);
+            }
+        });
+        if (!accepted) {
+            listener.onResult(false, "The system rejected the tap gesture.");
+        }
     }
 
     // ---- lifecycle -----------------------------------------------------------------------
@@ -223,8 +295,10 @@ final class BotEngine {
             return;
         }
         final long now = SystemClock.uptimeMillis();
-        final boolean telegram = host.isTelegramForeground();
+        final String fgPkg = host.foregroundPackage();
+        final boolean telegram = isTarget(fgPkg);
         status.telegramForeground = telegram;
+        status.foregroundPackage = fgPkg == null ? "unknown" : fgPkg;
 
         if (!telegram) {
             status.gameDetected = false;
@@ -239,7 +313,9 @@ final class BotEngine {
                     stopInternal("Telegram was not opened within 60 s.");
                     return;
                 }
-                setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Open Telegram and the Karate Kido game.");
+                setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Foreground app \"" + status.foregroundPackage
+                        + "\" is not a known Telegram. Open the game in Telegram; if you use a Telegram "
+                        + "fork, run Calibrate > Capture while inside it so the app learns its name.");
             }
             publish(now);
             handler.postDelayed(cycleRunnable, IDLE_POLL_MS);
@@ -338,7 +414,7 @@ final class BotEngine {
         sumScreenshotMs += latencyMs;
 
         // Telegram may have left while the screenshot was in flight: never act on a stale scene.
-        if (!host.isTelegramForeground()) {
+        if (!isTarget(host.foregroundPackage())) {
             bitmap.recycle();
             status.telegramForeground = false;
             handler.post(cycleRunnable);
@@ -356,7 +432,9 @@ final class BotEngine {
                 w, h, layout.scalePercent, layout.offsetXPermille, layout.offsetYPermille);
 
         // The unchanged original algorithm runs here.
-        final KarateKidoLogic.Decision d = logic.step(new BitmapPixelSource(bitmap, mapping), t0);
+        final BitmapPixelSource source = new BitmapPixelSource(bitmap, mapping);
+        final KarateKidoLogic.Decision d = logic.step(source, t0);
+        status.markerRgb = source.getRgb(OriginalConstants.VALID_X, OriginalConstants.VALID_Y) & 0xFFFFFF;
         bitmap.recycle();
 
         final long now = SystemClock.uptimeMillis();
