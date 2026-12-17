@@ -62,6 +62,9 @@ public final class BotSettings {
     /** Tap period as a percentage of the original 120/130 ms (100 = original, lower = faster). */
     public int getSpeedPercent() { return prefs.getInt("speed", 100); }
     public void setSpeedPercent(int p) { prefs.edit().putInt("speed", p).apply(); }
+    /** Look-ahead planning (default on). Off = the original reactive logic only. */
+    public boolean isPredictive() { return prefs.getBoolean("predictive", true); }
+    public void setPredictive(boolean on) { prefs.edit().putBoolean("predictive", on).apply(); }
     public int getTolerance() { return prefs.getInt("tolerance", DEFAULT_TOLERANCE); }
     public int getTapDurationMs() { return prefs.getInt("tap_ms", DEFAULT_TAP_DURATION_MS); }
 

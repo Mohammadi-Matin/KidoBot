@@ -54,6 +54,33 @@ body on every frame with the original 120/130 ms tap periods, i.e. the desktop b
 Fast mode needs the one-time consent dialog every time it is switched on (Android 14+ makes the token single use). If frames are black
 or the bot does nothing, turn Fast mode off: the slow screenshot mode remains available and unchanged.
 
+## Predictive planning (look-ahead) - handles flying logs
+
+The original reads one small "danger window" right above the player. That is exactly where chopped logs fly, so a
+flying log is sometimes mistaken for a branch and the bot jumps to the wrong side. **Predictive planning** (on by default,
+toggle on the main screen) avoids this:
+
+1. **Warm-up (about 6 taps): the plain original logic.** Meanwhile the bot measures the tree by itself: segment height from how far
+   the branches move per tap, where they rest, and (by comparing with the original danger window) any constant delay between a tap and
+   what the screen shows. Nothing depends on your phone's scale.
+2. **Then it reads branches high up the tree**, two to five segments above the danger window, where flying logs do not reach, and
+   remembers which side each upcoming segment has its branch on. Flying logs also give long runs of wood, a branch only a short one,
+   which is used to tell them apart.
+3. **Each tap is planned from that memory**: the side is always the one opposite the branch arriving now, and if a branch arrives within
+   two taps the bot already stands on the safe side. The original press timing (120/130 ms) is unchanged.
+4. **Self-checks:** if one frame disagrees with the memory by exactly one chop (a tap the game ignored), the count is corrected; if the
+   memory keeps contradicting the screen it is discarded and the original logic takes over for another warm-up.
+
+The status line `Planner:` shows the phase (`learning tree size`, `warm-up n/6`, then `PREDICTIVE next: .R..L.`, one character per upcoming
+segment: `.` none, `L`/`R` branch side, `?` unknown). Works in fast and slow mode. With Turbo below about 90 % the bot has fewer clean
+frames to learn from; if predictive mode keeps falling back to warm-up, leave Turbo at 100.
+
+Measured in a simulator (`HybridSimTest`: tree, chop animation, tap and capture latency, dropped taps, logs flying across the sensor
+columns), 300-chop games with logs thrown on 10 % of chops: the original logic lost 30 of 30 games (average 97 chops), predictive mode lost
+2 of 30 (average 280 chops). Deaths of the predictive mode happen mostly in the first warm-up chops. The simulator was built from
+your screenshot (branches exactly two segments apart, thin branches vs. long log pieces) but is still a model: real behaviour on your
+phone is unverified.
+
 ## How the original algorithm maps to the port
 
 | Original (`BotDriver.java`) | Port |
@@ -66,7 +93,7 @@ or the bot does nothing, turn Fast mode off: the slow screenshot mode remains av
 | `getPixelColor(x,y)` on a 1920x1080 image | `PixelSource` -> `BitmapPixelSource` + `ScreenMapping` |
 | `Robot.keyPress(LEFT/RIGHT)` | tap gesture on the left/right side (`TouchExecutor`) |
 
-Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `CaptureService`/`FastCapture`/`ImagePixelSource`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
+Layers: `core/` (pure Java, no Android) -> `platform/` (`HybridLogic`/`TreePlanner` in core; `ScreenshotProvider`, `CaptureService`/`FastCapture`/`ImagePixelSource`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
 
 ### Deliberate changes (all documented, none touch the decision rules)
 
@@ -98,7 +125,7 @@ Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `C
 ```
 app/src/main/java/app/karatekido/bot/{core,platform,ui}
 app/src/main/res, AndroidManifest.xml     accessibility config: res/xml/accessibility_service_config.xml
-app/src/test/java/...                     26 JUnit tests
+app/src/test/java/...                     29 JUnit tests
 original/BotDriver.java                   the untouched original source
 tools/differential-test/                  original-vs-port equivalence test (run.sh)
 docs/ANALYSIS.md                          technical analysis of the original
@@ -109,7 +136,7 @@ docs/ANALYSIS.md                          technical analysis of the original
 
 Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aapt`):
 * All Java sources **compile** against the Android API with `-Xlint:all`, no warnings.
-* **26 unit tests pass** (algorithm boundaries, hysteresis, periods, mapping, back-off).
+* **29 unit tests pass** (including the game simulator) (algorithm boundaries, hysteresis, periods, mapping, back-off).
 * **Differential test**: original loop (mechanically adapted to a fake `Robot` + simulated clock) vs. the port: identical key presses and
   timing over 300 random runs x 2000 frames (123,907 presses). It also caught and fixed one fidelity bug (`press` timestamp).
 * Manifest and resources **link** with `aapt` against the framework; accessibility attributes resolve.

@@ -34,6 +34,8 @@ public final class BotStatus {
     public int side = -1;
     public boolean dangerSeen;
     public String lastAction = "-";
+    /** What the look-ahead planner currently knows (see TreePlanner#describe). */
+    public String plan = "-";
 
     public long runtimeMs;
     public long frames;
@@ -78,6 +80,7 @@ public final class BotStatus {
         c.side = side;
         c.dangerSeen = dangerSeen;
         c.lastAction = lastAction;
+        c.plan = plan;
         c.runtimeMs = runtimeMs;
         c.frames = frames;
         c.frameErrors = frameErrors;

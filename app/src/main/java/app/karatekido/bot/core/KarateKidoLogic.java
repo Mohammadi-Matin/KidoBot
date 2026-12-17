@@ -84,6 +84,32 @@ public final class KarateKidoLogic {
         periodScalePercent = Math.max(50, Math.min(100, percent));
     }
 
+    /**
+     * Planned variant of one loop iteration: the side comes from the {@link TreePlanner} instead of
+     * the danger-window scan; the original press-period gate (120/130 ms, strict {@code >}) is kept.
+     * The side is only committed if the tap really happens.
+     */
+    public Decision stepPlanned(long nowMs, boolean valid, int plannedSide, boolean plannedFast) {
+        final long basePeriod = plannedFast ? PERIOD_FAST_MS : PERIOD_NORMAL_MS;
+        final long period = basePeriod * periodScalePercent / 100;
+        if (!valid || nowMs - press <= period) {
+            return new Decision(Action.NONE, state, valid, plannedFast, false, false, period);
+        }
+        boolean switched = false;
+        if (plannedSide != state) {
+            state = plannedSide;
+            if (state == SIDE_RIGHT) {
+                prev1 = nowMs;
+            } else {
+                prev2 = nowMs;
+            }
+            switched = true;
+        }
+        press = nowMs + KEY_HOLD_MS;
+        return new Decision(state == SIDE_RIGHT ? Action.TAP_RIGHT : Action.TAP_LEFT, state, true,
+                plannedFast && !switched, false, switched, period);
+    }
+
     public int getSide() {
         return state;
     }

@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private Button startButton;
     private Button stopButton;
     private Button fastButton;
+    private Button predictiveButton;
     private static final int REQ_CAPTURE = 1001;
 
     private final Runnable refresh = new Runnable() {
@@ -101,6 +102,15 @@ public class MainActivity extends Activity {
             }
         });
         col.addView(fastButton, Ui.matchWrap(this, 0));
+        predictiveButton = Ui.button(this, "Predictive planning", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final app.karatekido.bot.platform.BotSettings st =
+                        new app.karatekido.bot.platform.BotSettings(MainActivity.this);
+                st.setPredictive(!st.isPredictive());
+            }
+        });
+        col.addView(predictiveButton, Ui.matchWrap(this, 0));
         col.addView(Ui.button(this, "Open Telegram", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -261,6 +271,7 @@ public class MainActivity extends Activity {
                         + "Game marker detected: %s\n"
                         + "Player side (bot state): %s   Danger seen: %s\n"
                         + "Last action: %s\n"
+                        + "Planner: %s\n"
                         + "Message: %s",
                 serviceUp ? "ENABLED" : "NOT ENABLED",
                 FastCapture.get() != null ? "FAST (screen capture, 30-60 fps)" : "slow (screenshots, ~3 per second)",
@@ -274,6 +285,7 @@ public class MainActivity extends Activity {
                         s.markerExpectedRgb & 255)),
                 sideName(s.side), yesNo(s.dangerSeen),
                 s.lastAction,
+                s.plan,
                 s.message));
 
         if (!serviceUp) {
@@ -289,6 +301,10 @@ public class MainActivity extends Activity {
         final boolean fast = FastCapture.get() != null;
         fastButton.setText(fast ? "Fast mode: ON (tap to turn off)" : "Fast mode: OFF (tap to turn on)");
         fastButton.setEnabled(!s.isRunning());
+        final boolean predictive = new app.karatekido.bot.platform.BotSettings(this).isPredictive();
+        predictiveButton.setText(predictive ? "Predictive planning: ON (tap to turn off)"
+                : "Predictive planning: OFF (tap to turn on)");
+        predictiveButton.setEnabled(!s.isRunning());
         startButton.setEnabled(!s.isRunning());
         stopButton.setEnabled(s.isRunning());
 

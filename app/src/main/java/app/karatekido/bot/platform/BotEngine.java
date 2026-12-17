@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import java.util.concurrent.Executor;
 
 import app.karatekido.bot.core.CaptureBackoff;
+import app.karatekido.bot.core.HybridLogic;
 import app.karatekido.bot.core.KarateKidoLogic;
 import app.karatekido.bot.core.OriginalConstants;
 import app.karatekido.bot.core.ScreenMapping;
@@ -72,7 +73,7 @@ final class BotEngine {
     private volatile boolean running;
 
     // --- state below is only touched on the handler thread ---
-    private KarateKidoLogic logic;
+    private HybridLogic logic;
     private BotStatus status = new BotStatus();
     private boolean fastMode;
     private long startedAt;
@@ -285,7 +286,7 @@ final class BotEngine {
         lastEvalAt = 0;
         lastPublishAt = 0;
         backoff.reset();
-        logic = new KarateKidoLogic(settings.getTolerance());
+        logic = new HybridLogic(settings.getTolerance(), settings.isPredictive());
         logic.setPeriodScalePercent(settings.getSpeedPercent());
         logic.reset(now);
 
@@ -293,6 +294,7 @@ final class BotEngine {
         status.captureIntervalMs = backoff.intervalMs();
         setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Open Telegram and the Karate Kido game.");
         BotLog.i("Bot started in " + (fastMode ? "FAST (screen capture)" : "slow (screenshot)")
+                + (settings.isPredictive() ? ", predictive planning" : ", reactive only")
                 + " mode, tolerance " + settings.getTolerance() + ", period " + settings.getSpeedPercent() + "%.");
         publish(now);
         handler.post(fastMode ? fastRunnable : cycleRunnable);
@@ -431,7 +433,8 @@ final class BotEngine {
                             w, h, layout.scalePercent, layout.offsetXPermille, layout.offsetYPermille);
                     final ImagePixelSource src = new ImagePixelSource(img, mapping);
                     // The unchanged original algorithm runs here, on every fresh frame.
-                    d = logic.step(src, now);
+                    d = logic.step(src, now, fresh);
+                    status.plan = logic.describe();
                     status.markerRgb = src.getRgb(OriginalConstants.VALID_X, OriginalConstants.VALID_Y);
                     status.markerExpectedRgb = expectedMarkerRgb();
                     lastEvalAt = now;
@@ -611,7 +614,8 @@ final class BotEngine {
 
         // The unchanged original algorithm runs here.
         final BitmapPixelSource source = new BitmapPixelSource(bitmap, mapping);
-        final KarateKidoLogic.Decision d = logic.step(source, t0);
+        final KarateKidoLogic.Decision d = logic.step(source, t0, true);
+        status.plan = logic.describe();
         status.markerRgb = source.getRgb(OriginalConstants.VALID_X, OriginalConstants.VALID_Y) & 0xFFFFFF;
         status.markerExpectedRgb = expectedMarkerRgb();
         bitmap.recycle();
