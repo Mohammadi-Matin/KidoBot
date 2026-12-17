@@ -39,6 +39,21 @@ If the run is red, open the failed step: compile errors and test failures stop t
 
 **Stopping:** Stop Bot button, **Volume Down** (emergency stop), leaving Telegram (stops after 4 s), or game over (stops after 3 s without the marker).
 
+## Fast mode (recommended)
+
+Accessibility screenshots are capped by Android at ~3 per second, which limits the bot to ~3 taps/s. **Fast mode** captures the
+screen with MediaProjection instead (a new frame whenever the screen changes, typically 30-60 per second) and runs the original loop
+body on every frame with the original 120/130 ms tap periods, i.e. the desktop bot's speed (~8 taps/s).
+
+1. Main screen -> **Fast mode** -> in the system dialog choose **Entire screen** -> *Start now*. A notification
+   ("KarateKidoBot fast mode") appears; Android requires it for screen capture.
+2. Press **Start Bot**, switch to Telegram, play. Turn Fast mode off from the same button (or the notification / status-bar chip).
+3. Optional **Turbo** slider in Calibrate: tap period as % of the original (100 = original, minimum 50 = twice as fast). Lower values
+   react faster than the author tuned the game for; if the bot starts dying, raise it again.
+
+Fast mode needs the one-time consent dialog every time it is switched on (Android 14+ makes the token single use). If frames are black
+or the bot does nothing, turn Fast mode off: the slow screenshot mode remains available and unchanged.
+
 ## How the original algorithm maps to the port
 
 | Original (`BotDriver.java`) | Port |
@@ -51,14 +66,14 @@ If the run is red, open the failed step: compile errors and test failures stop t
 | `getPixelColor(x,y)` on a 1920x1080 image | `PixelSource` -> `BitmapPixelSource` + `ScreenMapping` |
 | `Robot.keyPress(LEFT/RIGHT)` | tap gesture on the left/right side (`TouchExecutor`) |
 
-Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
+Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `CaptureService`/`FastCapture`/`ImagePixelSource`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
 
 ### Deliberate changes (all documented, none touch the decision rules)
 
 1. **Colour tolerance** (default 10 per channel; set 0 for the original's exact match). Screenshots are resampled by the game's canvas
    scaling, so exact matching is fragile.
 2. **Coordinate mapping.** Reference 1920x1080 coordinates are mapped to the screenshot (default: fit height, centred), adjustable by calibration.
-3. **One tap per fresh frame** instead of tapping at 120-130 ms intervals without new information (blind taps could let an unseen
+3. **Slow mode only:** **one tap per fresh frame** instead of tapping at 120-130 ms intervals without new information (blind taps could let an unseen
    branch reach the player). The 120/130 ms periods and 250 ms hysteresis are still evaluated exactly as in the original.
 4. **Platform safety stops**: Telegram left the foreground, marker lost for 3 s after having been seen (game over), marker never seen
    within 60 s, repeated screenshot/gesture failures.
@@ -70,7 +85,7 @@ Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `T
 * **minSdk 30 (Android 11), not 26.** `AccessibilityService.takeScreenshot()` - the only non-root screenshot API besides
   MediaProjection - exists from API 30. On 8-10 the app could install but never see the screen, so it is not offered there.
   (Supporting 26-29 would require MediaProjection and a foreground service.)
-* Screenshots are rate limited (~333 ms). The port starts at 340 ms, widens on `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`,
+* Slow-mode screenshots are rate limited (~333 ms); fast mode uses MediaProjection (foreground service + notification) and is not. The port starts at 340 ms, widens on `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`,
   retries with exponential delay, and gives up after 20 consecutive failures.
 * Android 13+: *Allow restricted settings* is required for sideloaded accessibility apps.
 * Windows flagged `FLAG_SECURE` cannot be captured. Telegram may do this with some passcode/privacy settings.
@@ -83,7 +98,7 @@ Layers: `core/` (pure Java, no Android) -> `platform/` (`ScreenshotProvider`, `T
 ```
 app/src/main/java/app/karatekido/bot/{core,platform,ui}
 app/src/main/res, AndroidManifest.xml     accessibility config: res/xml/accessibility_service_config.xml
-app/src/test/java/...                     25 JUnit tests
+app/src/test/java/...                     26 JUnit tests
 original/BotDriver.java                   the untouched original source
 tools/differential-test/                  original-vs-port equivalence test (run.sh)
 docs/ANALYSIS.md                          technical analysis of the original
@@ -94,7 +109,7 @@ docs/ANALYSIS.md                          technical analysis of the original
 
 Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aapt`):
 * All Java sources **compile** against the Android API with `-Xlint:all`, no warnings.
-* **25 unit tests pass** (algorithm boundaries, hysteresis, periods, mapping, back-off).
+* **26 unit tests pass** (algorithm boundaries, hysteresis, periods, mapping, back-off).
 * **Differential test**: original loop (mechanically adapted to a fake `Robot` + simulated clock) vs. the port: identical key presses and
   timing over 300 random runs x 2000 frames (123,907 presses). It also caught and fixed one fidelity bug (`press` timestamp).
 * Manifest and resources **link** with `aapt` against the framework; accessibility attributes resolve.
@@ -102,7 +117,7 @@ Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aap
 
 **Not done** (environment blocked Gradle/Google Maven downloads and has no device):
 * No Gradle build and no APK were produced here - the first real build happens in GitHub Actions.
-* No run on a device or emulator: game-marker colour, lane positions, tap behaviour and actual speed in Telegram are **unverified**.
+* No run on a device or emulator (fast mode's real frame rate and tap latency included): game-marker colour, lane positions, tap behaviour and actual speed in Telegram are **unverified**.
 
 ## Troubleshooting
 

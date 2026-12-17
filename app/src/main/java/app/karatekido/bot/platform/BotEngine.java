@@ -2,6 +2,7 @@ package app.karatekido.bot.platform;
 
 import android.accessibilityservice.AccessibilityService;
 import android.graphics.Bitmap;
+import android.media.Image;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
@@ -14,18 +15,17 @@ import app.karatekido.bot.core.OriginalConstants;
 import app.karatekido.bot.core.ScreenMapping;
 
 /**
- * Orchestrates one "frame cycle":
- * <pre>
- *   foreground check -> screenshot (rate-limited, with backoff) -> original algorithm -> one tap
- * </pre>
- * Everything runs on a private background thread; the main thread is never blocked.
+ * Runs the original algorithm and executes its decisions. Two capture modes, same logic:
  *
- * <h3>Why one tap per fresh frame</h3>
- * The original loop captured a frame, decided, and pressed a key every 120-130 ms. Android only
- * allows about 3 screenshots per second. Tapping again <i>without</i> a fresh frame would be blind:
- * the tree advances one segment per chop, so an unseen branch could reach the player. Each frame is
- * therefore fed to the unchanged original logic exactly once, and its decision is executed exactly
- * once; the next screenshot is requested after the tap has finished.
+ * <ul>
+ *   <li><b>Fast mode</b> (MediaProjection, see {@link CaptureService}): every fresh screen frame
+ *       (30-60 fps) is fed to the original loop body, taps follow the original 120/130 ms periods.
+ *       This reproduces the desktop bot's speed.</li>
+ *   <li><b>Slow mode</b> (AccessibilityService screenshots, platform-limited to ~3 per second):
+ *       one tap per fresh frame, because tapping without new information could let an unseen
+ *       branch reach the player.</li>
+ * </ul>
+ * Everything runs on a private background thread; the main thread is never blocked.
  */
 final class BotEngine {
 
@@ -41,15 +41,24 @@ final class BotEngine {
     }
 
     // ---- safety timeouts (platform behaviour, not part of the original algorithm) ----------
-    static final long TELEGRAM_WAIT_TIMEOUT_MS = 60_000;  // Telegram never came to the foreground
-    static final long TELEGRAM_LOST_TIMEOUT_MS = 4_000;   // Telegram left the foreground
-    static final long GAME_DETECT_TIMEOUT_MS = 60_000;    // marker pixel never matched
-    static final long GAME_LOST_TIMEOUT_MS = 3_000;       // marker lost after having been seen = game over
+    static final long TELEGRAM_WAIT_TIMEOUT_MS = 60_000;
+    static final long TELEGRAM_LOST_TIMEOUT_MS = 4_000;
+    static final long GAME_DETECT_TIMEOUT_MS = 60_000;
+    static final long GAME_LOST_TIMEOUT_MS = 3_000;
     static final long SCREENSHOT_WATCHDOG_MS = 2_500;
     static final long TAP_WATCHDOG_MS = 1_500;
     static final long IDLE_POLL_MS = 300;
     static final long SETTLE_AFTER_TAP_MS = 30;
     static final int MAX_CONSECUTIVE_TAP_FAILURES = 10;
+    // fast mode
+    static final long FAST_TICK_MS = 5;
+    static final long FOREGROUND_CHECK_MS = 250;
+    static final long STALE_REEVAL_MS = 60;
+    static final long PUBLISH_MS = 100;
+
+    private static final int FG_OK = 0;
+    private static final int FG_WAIT = 1;
+    private static final int FG_STOPPED = 2;
 
     private final Host host;
     private final BotSettings settings;
@@ -65,6 +74,7 @@ final class BotEngine {
     // --- state below is only touched on the handler thread ---
     private KarateKidoLogic logic;
     private BotStatus status = new BotStatus();
+    private boolean fastMode;
     private long startedAt;
     private long telegramFirstSeenAt;
     private long lastTelegramSeenAt;
@@ -78,8 +88,13 @@ final class BotEngine {
     private int tapSeq;
     private int pendingTap;
     private int consecutiveTapFailures;
+    private long evaluations;
     private long sumScreenshotMs;
     private long sumAnalysisMs;
+    private long lastForegroundCheckAt;
+    private boolean lastForegroundOk;
+    private long lastEvalAt;
+    private long lastPublishAt;
     private Runnable screenshotWatchdog;
     private Runnable tapWatchdog;
 
@@ -93,6 +108,12 @@ final class BotEngine {
         @Override
         public void run() {
             requestFrame();
+        }
+    };
+    private final Runnable fastRunnable = new Runnable() {
+        @Override
+        public void run() {
+            fastCycle();
         }
     };
 
@@ -181,22 +202,7 @@ final class BotEngine {
         }, delayMs);
     }
 
-    /** Telegram (official clients) or the app learned during calibration. */
-    private boolean isTarget(String pkg) {
-        if (pkg == null) {
-            return false;
-        }
-        if (TelegramPackages.isTelegram(pkg)) {
-            return true;
-        }
-        final String learned = settings.getTargetPackage();
-        return !learned.isEmpty() && learned.equals(pkg);
-    }
-
-    /**
-     * Diagnostic: after a delay, sends 6 alternating left/right taps (no screenshots, no algorithm)
-     * so the user can see whether taps reach the game at all.
-     */
+    /** Diagnostic: after a delay, sends 6 alternating left/right taps (no algorithm involved). */
     void tapTest(long delayMs, final DebugFrameListener listener) {
         handler.postDelayed(new Runnable() {
             @Override
@@ -238,6 +244,18 @@ final class BotEngine {
         }
     }
 
+    /** Telegram (official clients) or the app learned during calibration. */
+    private boolean isTarget(String pkg) {
+        if (pkg == null) {
+            return false;
+        }
+        if (TelegramPackages.isTelegram(pkg)) {
+            return true;
+        }
+        final String learned = settings.getTargetPackage();
+        return !learned.isEmpty() && learned.equals(pkg);
+    }
+
     // ---- lifecycle -----------------------------------------------------------------------
 
     private void startInternal() {
@@ -247,6 +265,7 @@ final class BotEngine {
         handler.removeCallbacksAndMessages(null);
         final long now = SystemClock.uptimeMillis();
         running = true;
+        fastMode = FastCapture.get() != null;
         startedAt = now;
         telegramSeen = false;
         gameSeen = false;
@@ -258,18 +277,25 @@ final class BotEngine {
         pendingRequest = 0;
         pendingTap = 0;
         consecutiveTapFailures = 0;
+        evaluations = 0;
         sumScreenshotMs = 0;
         sumAnalysisMs = 0;
+        lastForegroundCheckAt = 0;
+        lastForegroundOk = false;
+        lastEvalAt = 0;
+        lastPublishAt = 0;
         backoff.reset();
         logic = new KarateKidoLogic(settings.getTolerance());
+        logic.setPeriodScalePercent(settings.getSpeedPercent());
         logic.reset(now);
 
         status = new BotStatus();
         status.captureIntervalMs = backoff.intervalMs();
         setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Open Telegram and the Karate Kido game.");
-        BotLog.i("Bot started (colour tolerance " + settings.getTolerance() + ").");
+        BotLog.i("Bot started in " + (fastMode ? "FAST (screen capture)" : "slow (screenshot)")
+                + " mode, tolerance " + settings.getTolerance() + ", period " + settings.getSpeedPercent() + "%.");
         publish(now);
-        handler.post(cycleRunnable);
+        handler.post(fastMode ? fastRunnable : cycleRunnable);
     }
 
     private void stopInternal(String reason) {
@@ -288,13 +314,10 @@ final class BotEngine {
         BotStatus.publish(status.copy());
     }
 
-    // ---- the cycle -----------------------------------------------------------------------
+    // ---- shared pieces -------------------------------------------------------------------
 
-    private void cycle() {
-        if (!running) {
-            return;
-        }
-        final long now = SystemClock.uptimeMillis();
+    /** Foreground bookkeeping. FG_WAIT: paused (status already updated). FG_STOPPED: bot stopped. */
+    private int checkForeground(long now) {
         final String fgPkg = host.foregroundPackage();
         final boolean telegram = isTarget(fgPkg);
         status.telegramForeground = telegram;
@@ -305,29 +328,184 @@ final class BotEngine {
             if (telegramSeen) {
                 if (now - lastTelegramSeenAt > TELEGRAM_LOST_TIMEOUT_MS) {
                     stopInternal("Telegram left the foreground.");
-                    return;
+                    return FG_STOPPED;
                 }
                 setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Telegram is in the background - paused.");
             } else {
                 if (now - startedAt > TELEGRAM_WAIT_TIMEOUT_MS) {
                     stopInternal("Telegram was not opened within 60 s.");
-                    return;
+                    return FG_STOPPED;
                 }
                 setState(BotStatus.State.WAITING_FOR_TELEGRAM, "Foreground app \"" + status.foregroundPackage
                         + "\" is not a known Telegram. Open the game in Telegram; if you use a Telegram "
                         + "fork, run Calibrate > Capture while inside it so the app learns its name.");
             }
             publish(now);
-            handler.postDelayed(cycleRunnable, IDLE_POLL_MS);
-            return;
+            return FG_WAIT;
         }
-
         if (!telegramSeen) {
             telegramSeen = true;
             telegramFirstSeenAt = now;
             BotLog.i("Telegram detected in the foreground.");
         }
         lastTelegramSeenAt = now;
+        return FG_OK;
+    }
+
+    /** Status/timeouts from a decision. @return false if the bot stopped. */
+    private boolean applyDecision(KarateKidoLogic.Decision d, long now) {
+        status.side = d.side;
+        status.dangerSeen = d.dangerSeen;
+        status.gameDetected = d.valid;
+        if (d.switched) {
+            status.sideSwitches++;
+        }
+        if (d.valid) {
+            gameSeen = true;
+            lastValidAt = now;
+            setState(BotStatus.State.PLAYING, "Playing.");
+        } else if (gameSeen && now - lastValidAt > GAME_LOST_TIMEOUT_MS) {
+            publish(now);
+            stopInternal("Game ended or the game screen was lost.");
+            return false;
+        } else if (!gameSeen && now - telegramFirstSeenAt > GAME_DETECT_TIMEOUT_MS) {
+            publish(now);
+            stopInternal("Game screen not detected - check the calibration.");
+            return false;
+        } else {
+            setState(BotStatus.State.WAITING_FOR_GAME, gameSeen
+                    ? "Game marker lost - holding taps."
+                    : "Waiting for the game marker pixel to match.");
+        }
+        return true;
+    }
+
+    private BotSettings.Layout layoutFor(int w, int h) {
+        return settings.getLayout(w > h);
+    }
+
+    private static int expectedMarkerRgb() {
+        return (OriginalConstants.VALID_R << 16) | (OriginalConstants.VALID_G << 8) | OriginalConstants.VALID_B;
+    }
+
+    // ---- FAST mode -----------------------------------------------------------------------
+
+    private void fastCycle() {
+        if (!running) {
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+
+        if (!lastForegroundOk || now - lastForegroundCheckAt >= FOREGROUND_CHECK_MS) {
+            lastForegroundCheckAt = now;
+            final int fg = checkForeground(now);
+            if (fg == FG_STOPPED) {
+                return;
+            }
+            if (fg == FG_WAIT) {
+                lastForegroundOk = false;
+                handler.postDelayed(fastRunnable, IDLE_POLL_MS);
+                return;
+            }
+            lastForegroundOk = true;
+        }
+
+        final FastCapture cap = FastCapture.get();
+        if (cap == null) {
+            stopInternal("Fast screen capture ended.");
+            return;
+        }
+
+        KarateKidoLogic.Decision d = null;
+        int w = 0;
+        int h = 0;
+        synchronized (cap.lock) {
+            final Image img = cap.image();
+            if (img != null) {
+                final boolean fresh = cap.takeFresh();
+                if (fresh || now - lastEvalAt >= STALE_REEVAL_MS) {
+                    w = img.getWidth();
+                    h = img.getHeight();
+                    final BotSettings.Layout layout = layoutFor(w, h);
+                    final ScreenMapping mapping = new ScreenMapping(
+                            w, h, layout.scalePercent, layout.offsetXPermille, layout.offsetYPermille);
+                    final ImagePixelSource src = new ImagePixelSource(img, mapping);
+                    // The unchanged original algorithm runs here, on every fresh frame.
+                    d = logic.step(src, now);
+                    status.markerRgb = src.getRgb(OriginalConstants.VALID_X, OriginalConstants.VALID_Y);
+                    status.markerExpectedRgb = expectedMarkerRgb();
+                    lastEvalAt = now;
+                    if (fresh) {
+                        status.frames++;
+                        if (firstFrameAt == 0) {
+                            firstFrameAt = now;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (d != null) {
+            final long done = SystemClock.uptimeMillis();
+            evaluations++;
+            sumAnalysisMs += done - now;
+            if (!applyDecision(d, done)) {
+                return;
+            }
+            if (d.action != KarateKidoLogic.Action.NONE) {
+                fastTap(d.action, w, h);
+            }
+            if (done - lastPublishAt >= PUBLISH_MS) {
+                lastPublishAt = done;
+                publish(done);
+            }
+        }
+        handler.postDelayed(fastRunnable, FAST_TICK_MS);
+    }
+
+    /** Fire-and-forget tap: the original period (>=120 ms) guarantees taps never overlap. */
+    private void fastTap(KarateKidoLogic.Action action, int w, int h) {
+        final boolean left = action == KarateKidoLogic.Action.TAP_LEFT;
+        final float x = (left ? settings.getTapLeftXPercent() : settings.getTapRightXPercent()) / 100f * w;
+        final float y = settings.getTapYPercent() / 100f * h;
+        status.lastAction = left ? "Tap LEFT" : "Tap RIGHT";
+        final boolean accepted = touch.tap(x, y, settings.getTapDurationMs(), handler, new TouchExecutor.Result() {
+            @Override
+            public void onDone(boolean completed) {
+                if (!running) {
+                    return;
+                }
+                if (completed) {
+                    consecutiveTapFailures = 0;
+                    if (left) {
+                        status.leftTaps++;
+                    } else {
+                        status.rightTaps++;
+                    }
+                } else {
+                    registerTapFailure("Tap gesture was cancelled.");
+                }
+            }
+        });
+        if (!accepted) {
+            registerTapFailure("The system rejected the tap gesture.");
+        }
+    }
+
+    // ---- SLOW mode (accessibility screenshots) ---------------------------------------------
+
+    private void cycle() {
+        if (!running) {
+            return;
+        }
+        final int fg = checkForeground(SystemClock.uptimeMillis());
+        if (fg == FG_STOPPED) {
+            return;
+        }
+        if (fg == FG_WAIT) {
+            handler.postDelayed(cycleRunnable, IDLE_POLL_MS);
+            return;
+        }
         requestFrame();
     }
 
@@ -427,7 +605,7 @@ final class BotEngine {
         }
         final int w = bitmap.getWidth();
         final int h = bitmap.getHeight();
-        final BotSettings.Layout layout = settings.getLayout(w > h);
+        final BotSettings.Layout layout = layoutFor(w, h);
         final ScreenMapping mapping = new ScreenMapping(
                 w, h, layout.scalePercent, layout.offsetXPermille, layout.offsetYPermille);
 
@@ -435,35 +613,15 @@ final class BotEngine {
         final BitmapPixelSource source = new BitmapPixelSource(bitmap, mapping);
         final KarateKidoLogic.Decision d = logic.step(source, t0);
         status.markerRgb = source.getRgb(OriginalConstants.VALID_X, OriginalConstants.VALID_Y) & 0xFFFFFF;
+        status.markerExpectedRgb = expectedMarkerRgb();
         bitmap.recycle();
 
         final long now = SystemClock.uptimeMillis();
+        evaluations++;
         sumAnalysisMs += now - t0;
-        status.side = d.side;
-        status.dangerSeen = d.dangerSeen;
-        status.gameDetected = d.valid;
-        if (d.switched) {
-            status.sideSwitches++;
-        }
-
-        if (d.valid) {
-            gameSeen = true;
-            lastValidAt = now;
-            setState(BotStatus.State.PLAYING, "Playing.");
-        } else if (gameSeen && now - lastValidAt > GAME_LOST_TIMEOUT_MS) {
-            publish(now);
-            stopInternal("Game ended or the game screen was lost.");
+        if (!applyDecision(d, now)) {
             return;
-        } else if (!gameSeen && now - telegramFirstSeenAt > GAME_DETECT_TIMEOUT_MS) {
-            publish(now);
-            stopInternal("Game screen not detected - check the calibration.");
-            return;
-        } else {
-            setState(BotStatus.State.WAITING_FOR_GAME, gameSeen
-                    ? "Game marker lost - holding taps."
-                    : "Waiting for the game marker pixel to match.");
         }
-
         if (d.action == KarateKidoLogic.Action.NONE) {
             publish(now);
             handler.post(cycleRunnable);
@@ -557,7 +715,7 @@ final class BotEngine {
             status.runtimeMs = now - startedAt;
         }
         status.avgScreenshotMs = status.frames > 0 ? sumScreenshotMs / (double) status.frames : 0;
-        status.avgAnalysisMs = status.frames > 0 ? sumAnalysisMs / (double) status.frames : 0;
+        status.avgAnalysisMs = evaluations > 0 ? sumAnalysisMs / (double) evaluations : 0;
         status.framesPerSecond = (firstFrameAt > 0 && now > firstFrameAt)
                 ? status.frames * 1000.0 / (now - firstFrameAt) : 0;
         BotStatus.publish(status.copy());

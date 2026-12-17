@@ -27,6 +27,8 @@ public final class BotStatus {
     public String foregroundPackage = "-";
     /** Colour (0xRRGGBB) at the game-marker probe in the last frame, -1 if none yet. */
     public int markerRgb = -1;
+    /** Colour the marker pixel must have. */
+    public int markerExpectedRgb = -1;
     public boolean gameDetected;
     /** -1 unknown, 0 left, 1 right (the original's {@code state} variable). */
     public int side = -1;
@@ -71,6 +73,7 @@ public final class BotStatus {
         c.telegramForeground = telegramForeground;
         c.foregroundPackage = foregroundPackage;
         c.markerRgb = markerRgb;
+        c.markerExpectedRgb = markerExpectedRgb;
         c.gameDetected = gameDetected;
         c.side = side;
         c.dangerSeen = dangerSeen;

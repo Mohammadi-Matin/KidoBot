@@ -2,10 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        No <uses-permission> entries are needed: gestures, screenshots and window info all come
-        from the accessibility service that the user enables explicitly. In particular the app does
-        NOT request INTERNET - nothing leaves the device.
+        Gestures, screenshots and window info come from the accessibility service the user enables.
+        "Fast mode" additionally uses MediaProjection screen capture, which Android requires to run
+        as a visible foreground service. The app does NOT request INTERNET - nothing leaves the device.
     -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ package visibility: lets the "Open Telegram" button find the installed client. -->
     <queries>
@@ -38,6 +41,11 @@
             android:name=".ui.CalibrationActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false" />
+
+        <service
+            android:name=".platform.CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".platform.BotAccessibilityService"

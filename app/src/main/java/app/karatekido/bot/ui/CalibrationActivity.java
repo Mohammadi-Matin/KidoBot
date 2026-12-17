@@ -57,6 +57,7 @@ public class CalibrationActivity extends Activity {
     private Slider sTapRx;
     private Slider sTol;
     private Slider sTapMs;
+    private Slider sSpeed;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -210,6 +211,8 @@ public class CalibrationActivity extends Activity {
                 BotSettings.DEFAULT_TOLERANCE);
         sTapMs = new Slider(sliders, "Tap duration (original key hold: 20)", "ms", 1, 100,
                 BotSettings.DEFAULT_TAP_DURATION_MS);
+        sSpeed = new Slider(sliders, "Turbo: tap period (100 = original 120/130 ms, lower = faster; fast mode)",
+                "% of original", 50, 100, 100);
         loading = false;
 
         final ScrollView scroll = new ScrollView(this);
@@ -236,6 +239,7 @@ public class CalibrationActivity extends Activity {
         sTapRx.set(settings.getTapRightXPercent());
         sTol.set(settings.getTolerance());
         sTapMs.set(settings.getTapDurationMs());
+        sSpeed.set(settings.getSpeedPercent());
         final BotSettings.Layout l = settings.getLayout(landscape);
         sScale.set(l.scalePercent);
         sOffX.set(l.offsetXPermille);
@@ -291,6 +295,7 @@ public class CalibrationActivity extends Activity {
         settings.setTapGeometry(sTapLx.get(), sTapRx.get(), sTapY.get());
         settings.setTolerance(sTol.get());
         settings.setTapDurationMs(sTapMs.get());
+        settings.setSpeedPercent(sSpeed.get());
         Toast.makeText(this, "Saved (" + (landscape ? "landscape" : "portrait") + " layout).",
                 Toast.LENGTH_SHORT).show();
     }
@@ -305,6 +310,7 @@ public class CalibrationActivity extends Activity {
         sTapRx.set(BotSettings.DEFAULT_TAP_RIGHT_X_PERCENT);
         sTol.set(BotSettings.DEFAULT_TOLERANCE);
         sTapMs.set(BotSettings.DEFAULT_TAP_DURATION_MS);
+        sSpeed.set(100);
         loading = false;
         render();
     }

@@ -55,6 +55,7 @@ public final class KarateKidoLogic {
     }
 
     private final int tolerance;
+    private int periodScalePercent = 100;
 
     // Original variables: state, prev1, prev2, press.
     private int state;
@@ -73,6 +74,14 @@ public final class KarateKidoLogic {
         prev1 = nowMs;
         prev2 = nowMs;
         press = nowMs;
+    }
+
+    /**
+     * Optional "turbo": scales the 120/130 ms tap periods. 100 = the original timing (default).
+     * Clamped to 50..100 so consecutive 20 ms taps can never overlap.
+     */
+    public void setPeriodScalePercent(int percent) {
+        periodScalePercent = Math.max(50, Math.min(100, percent));
     }
 
     public int getSide() {
@@ -135,6 +144,15 @@ public final class KarateKidoLogic {
      * @return what the original would have done (press left / press right / nothing)
      */
     public Decision step(PixelSource px, long nowMs) {
+        return step(px, nowMs, isGameMarker(px.getRgb(VALID_X, VALID_Y)));
+    }
+
+    /**
+     * Same as {@link #step(PixelSource, long)} but the "game is running" flag is supplied by the
+     * caller. The original reads one hard-coded desktop pixel for it; on a phone the platform layer
+     * may use a user-chosen marker instead. Everything else is identical.
+     */
+    public Decision step(PixelSource px, long nowMs, boolean valid) {
         boolean dangerSeen = false;
         boolean switched = false;
 
@@ -165,9 +183,8 @@ public final class KarateKidoLogic {
             }
         }
 
-        final boolean valid = isGameMarker(px.getRgb(VALID_X, VALID_Y));
-
-        final long period = (fast == 1) ? PERIOD_FAST_MS : PERIOD_NORMAL_MS;
+        final long basePeriod = (fast == 1) ? PERIOD_FAST_MS : PERIOD_NORMAL_MS;
+        final long period = basePeriod * periodScalePercent / 100;
 
         Action action = Action.NONE;
         if (state == SIDE_RIGHT && valid) {

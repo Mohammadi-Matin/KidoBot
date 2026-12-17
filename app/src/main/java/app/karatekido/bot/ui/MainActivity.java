@@ -3,6 +3,8 @@ package app.karatekido.bot.ui;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +24,8 @@ import java.util.Locale;
 import app.karatekido.bot.platform.BotAccessibilityService;
 import app.karatekido.bot.platform.BotLog;
 import app.karatekido.bot.platform.BotStatus;
+import app.karatekido.bot.platform.CaptureService;
+import app.karatekido.bot.platform.FastCapture;
 import app.karatekido.bot.platform.DebugFrameListener;
 import app.karatekido.bot.platform.TelegramPackages;
 
@@ -37,6 +41,8 @@ public class MainActivity extends Activity {
     private TextView hintView;
     private Button startButton;
     private Button stopButton;
+    private Button fastButton;
+    private static final int REQ_CAPTURE = 1001;
 
     private final Runnable refresh = new Runnable() {
         @Override
@@ -88,6 +94,13 @@ public class MainActivity extends Activity {
         row.addView(stopButton, half);
         col.addView(row, Ui.matchWrap(this, 8));
 
+        fastButton = Ui.button(this, "Fast mode", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleFastMode();
+            }
+        });
+        col.addView(fastButton, Ui.matchWrap(this, 0));
         col.addView(Ui.button(this, "Open Telegram", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -129,6 +142,11 @@ public class MainActivity extends Activity {
         logView.setTypeface(android.graphics.Typeface.MONOSPACE);
         col.addView(logView, Ui.matchWrap(this, 4));
 
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+        }
+
         final ScrollView scroll = new ScrollView(this);
         scroll.addView(col);
         scroll.setFillViewport(true);
@@ -159,6 +177,35 @@ public class MainActivity extends Activity {
         }
         s.startBot();
         Toast.makeText(this, "Bot armed. Switch to Telegram and open the game.", Toast.LENGTH_LONG).show();
+    }
+
+    /** Fast mode = MediaProjection screen capture (30-60 fps) instead of ~3 screenshots per second. */
+    private void toggleFastMode() {
+        if (FastCapture.get() != null) {
+            startService(new Intent(this, CaptureService.class).setAction(CaptureService.ACTION_STOP));
+            return;
+        }
+        final MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        final Intent ask = Build.VERSION.SDK_INT >= 34
+                ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : mpm.createScreenCaptureIntent();
+        startActivityForResult(ask, REQ_CAPTURE);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_CAPTURE) {
+            return;
+        }
+        if (resultCode == RESULT_OK && data != null) {
+            startForegroundService(new Intent(this, CaptureService.class)
+                    .putExtra(CaptureService.EXTRA_CODE, resultCode)
+                    .putExtra(CaptureService.EXTRA_DATA, data));
+        } else {
+            Toast.makeText(this, "Screen capture permission was denied - staying in slow mode.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void runTapTest() {
@@ -207,6 +254,7 @@ public class MainActivity extends Activity {
 
         statusView.setText(String.format(Locale.US,
                 "Accessibility service: %s\n"
+                        + "Capture mode: %s\n"
                         + "Screenshot API: Android %s (API %d) - %s\n"
                         + "Telegram in foreground: %s   (app seen: %s)\n"
                         + "Bot state: %s\n"
@@ -215,12 +263,15 @@ public class MainActivity extends Activity {
                         + "Last action: %s\n"
                         + "Message: %s",
                 serviceUp ? "ENABLED" : "NOT ENABLED",
+                FastCapture.get() != null ? "FAST (screen capture, 30-60 fps)" : "slow (screenshots, ~3 per second)",
                 Build.VERSION.RELEASE, Build.VERSION.SDK_INT, "supported",
                 yesNo(s.telegramForeground), s.foregroundPackage,
                 s.state.label,
                 yesNo(s.gameDetected) + (s.markerRgb < 0 ? "" : String.format(Locale.US,
-                        "  (marker pixel now rgb(%d,%d,%d), needs 44,55,64)",
-                        (s.markerRgb >> 16) & 255, (s.markerRgb >> 8) & 255, s.markerRgb & 255)),
+                        "  (marker now rgb(%d,%d,%d), needs rgb(%d,%d,%d))",
+                        (s.markerRgb >> 16) & 255, (s.markerRgb >> 8) & 255, s.markerRgb & 255,
+                        (s.markerExpectedRgb >> 16) & 255, (s.markerExpectedRgb >> 8) & 255,
+                        s.markerExpectedRgb & 255)),
                 sideName(s.side), yesNo(s.dangerSeen),
                 s.lastAction,
                 s.message));
@@ -235,6 +286,9 @@ public class MainActivity extends Activity {
             hintView.setText("Ready. Calibrate once, then press Start Bot and open the game in Telegram.");
         }
 
+        final boolean fast = FastCapture.get() != null;
+        fastButton.setText(fast ? "Fast mode: ON (tap to turn off)" : "Fast mode: OFF (tap to turn on)");
+        fastButton.setEnabled(!s.isRunning());
         startButton.setEnabled(!s.isRunning());
         stopButton.setEnabled(s.isRunning());
 

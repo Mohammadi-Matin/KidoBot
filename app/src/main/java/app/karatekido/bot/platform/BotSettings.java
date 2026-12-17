@@ -59,6 +59,9 @@ public final class BotSettings {
     public int getTapLeftXPercent() { return prefs.getInt("tap_left_x", DEFAULT_TAP_LEFT_X_PERCENT); }
     public int getTapRightXPercent() { return prefs.getInt("tap_right_x", DEFAULT_TAP_RIGHT_X_PERCENT); }
     public int getTapYPercent() { return prefs.getInt("tap_y", DEFAULT_TAP_Y_PERCENT); }
+    /** Tap period as a percentage of the original 120/130 ms (100 = original, lower = faster). */
+    public int getSpeedPercent() { return prefs.getInt("speed", 100); }
+    public void setSpeedPercent(int p) { prefs.edit().putInt("speed", p).apply(); }
     public int getTolerance() { return prefs.getInt("tolerance", DEFAULT_TOLERANCE); }
     public int getTapDurationMs() { return prefs.getInt("tap_ms", DEFAULT_TAP_DURATION_MS); }
 

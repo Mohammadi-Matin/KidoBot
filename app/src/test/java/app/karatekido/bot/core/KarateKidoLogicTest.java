@@ -111,6 +111,21 @@ public class KarateKidoLogicTest {
         assertEquals(TAP_LEFT, logic.step(clear, 1141).action);
     }
 
+    @Test
+    public void turboScalesPeriodsButDefaultIsTheOriginal() {
+        final FakeScreen clear = new FakeScreen().gameRunning();
+        logic.setPeriodScalePercent(50);
+        assertEquals(TAP_LEFT, logic.step(clear, 200).action);          // press = 220
+        assertEquals(NONE, logic.step(clear, 280).action);              // 60 !> 60 (120 * 50%)
+        assertEquals(TAP_LEFT, logic.step(clear, 281).action);          // 61 > 60
+
+        final KarateKidoLogic orig = new KarateKidoLogic(0);
+        orig.reset(0);
+        assertEquals(120, orig.step(clear, 500).periodMs);
+        orig.setPeriodScalePercent(10);                                  // clamped to 50
+        assertEquals(60, orig.step(clear, 700).periodMs);
+    }
+
     // ---- side switching ------------------------------------------------------------------
 
     @Test
