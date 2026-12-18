@@ -63,23 +63,40 @@ toggle on the main screen) avoids this:
 1. **Warm-up (about 6 taps): the plain original logic.** Meanwhile the bot measures the tree by itself: segment height from how far
    the branches move per tap, where they rest, and (by comparing with the original danger window) any constant delay between a tap and
    what the screen shows. Nothing depends on your phone's scale.
-2. **Then it reads branches high up the tree**, two to five segments above the danger window, where flying logs do not reach, and
-   remembers which side each upcoming segment has its branch on. Flying logs also give long runs of wood, a branch only a short one,
-   which is used to tell them apart.
+2. **Then it reads branches high up the tree**: slots 2 to 7 of the 8 segments on screen (slot 0 = the one about to be chopped), where
+   flying logs do not reach. Every segment is read several times as it travels down and the readings **vote**, so one bad frame cannot
+   change the result. Flying logs give long runs of wood, a branch only a short one, which is used to tell them apart. At the very top
+   (timer bar) only "branch seen" counts, never "nothing seen", because the HUD can hide a branch.
 3. **Each tap is planned from that memory**: the side is always the one opposite the branch arriving now, and if a branch arrives within
    two taps the bot already stands on the safe side. The original press timing (120/130 ms) is unchanged.
-4. **Self-checks:** if one frame disagrees with the memory by exactly one chop (a tap the game ignored), the count is corrected; if the
-   memory keeps contradicting the screen it is discarded and the original logic takes over for another warm-up.
+4. **It only reads the tree when it is calm, judged from the image itself** (the branches moved after the tap and then stopped), not
+   from timing, so frame rate and device latency do not matter. If it is not sure about the next segment (previous tap not yet seen to take
+   effect, memory just disagreed with the screen, too few readings) it **waits up to 250 ms for a clean frame** instead of guessing,
+   then falls back to the original logic for that tap.
+5. **Self-checks:** a frame that matches the memory shifted by one chop means the game ignored a tap, so the count is corrected; the
+   alignment with the original danger window is re-checked continuously; if the memory keeps contradicting the screen it is discarded and
+   the original logic takes over for another warm-up.
 
-The status line `Planner:` shows the phase (`learning tree size`, `warm-up n/6`, then `PREDICTIVE next: .R..L.`, one character per upcoming
-segment: `.` none, `L`/`R` branch side, `?` unknown). Works in fast and slow mode. With Turbo below about 90 % the bot has fewer clean
+The status line `Planner:` shows the phase (`learning tree size`, `warm-up n/6`, then `PREDICTIVE next: .R..L.??`, one character per upcoming
+segment: `.` none, `L`/`R` branch side, `?` not read yet). Works in fast and slow mode. With Turbo below about 90 % the bot has fewer clean
 frames to learn from; if predictive mode keeps falling back to warm-up, leave Turbo at 100.
 
-Measured in a simulator (`HybridSimTest`: tree, chop animation, tap and capture latency, dropped taps, logs flying across the sensor
-columns), 300-chop games with logs thrown on 10 % of chops: the original logic lost 30 of 30 games (average 97 chops), predictive mode lost
-2 of 30 (average 280 chops). Deaths of the predictive mode happen mostly in the first warm-up chops. The simulator was built from
-your screenshot (branches exactly two segments apart, thin branches vs. long log pieces) but is still a model: real behaviour on your
-phone is unverified.
+**Trace for debugging:** main screen -> **Share trace** / **Copy trace**. It lists every tap (side, original-logic or planned, what the
+planner expected 8 segments ahead, what the danger window saw) plus events (tree size learned, alignment, ignored taps, waits). After a lost
+game, send it and the exact failing situation can be read off instead of guessed.
+
+Measured in a simulator (`HybridSimTest`: tree, chop animation, tap and capture latency, ignored taps, logs flying across the sensor
+columns, HUD hiding the top of the tree), 300-chop games:
+
+| logs thrown on | original logic: games lost, avg chops | predictive: games lost, avg chops |
+|---|---|---|
+| 5 % of chops | 50 of 60, 159 | 1 of 60, 295 |
+| 10 % | 60 of 60, 82 | 3 of 60, 285 |
+| 25 % | 60 of 60, 26 | 12 of 60, 241 |
+
+In these runs every predictive loss at 10 % and 25 % happened in the first chops, while the original logic is still in charge (warm-up).
+The simulator was built from your screenshot (branches exactly two segments apart, thin branches vs. long log pieces) but is still a model:
+real behaviour on your phone is unverified.
 
 ## How the original algorithm maps to the port
 
@@ -125,7 +142,7 @@ Layers: `core/` (pure Java, no Android) -> `platform/` (`HybridLogic`/`TreePlann
 ```
 app/src/main/java/app/karatekido/bot/{core,platform,ui}
 app/src/main/res, AndroidManifest.xml     accessibility config: res/xml/accessibility_service_config.xml
-app/src/test/java/...                     29 JUnit tests
+app/src/test/java/...                     31 JUnit tests
 original/BotDriver.java                   the untouched original source
 tools/differential-test/                  original-vs-port equivalence test (run.sh)
 docs/ANALYSIS.md                          technical analysis of the original
@@ -136,7 +153,7 @@ docs/ANALYSIS.md                          technical analysis of the original
 
 Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aapt`):
 * All Java sources **compile** against the Android API with `-Xlint:all`, no warnings.
-* **29 unit tests pass** (including the game simulator) (algorithm boundaries, hysteresis, periods, mapping, back-off).
+* **31 unit tests pass** (including the game simulator) (algorithm boundaries, hysteresis, periods, mapping, back-off).
 * **Differential test**: original loop (mechanically adapted to a fake `Robot` + simulated clock) vs. the port: identical key presses and
   timing over 300 random runs x 2000 frames (123,907 presses). It also caught and fixed one fidelity bug (`press` timestamp).
 * Manifest and resources **link** with `aapt` against the framework; accessibility attributes resolve.

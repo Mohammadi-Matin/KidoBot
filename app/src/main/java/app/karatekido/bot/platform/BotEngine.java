@@ -14,6 +14,7 @@ import app.karatekido.bot.core.HybridLogic;
 import app.karatekido.bot.core.KarateKidoLogic;
 import app.karatekido.bot.core.OriginalConstants;
 import app.karatekido.bot.core.ScreenMapping;
+import app.karatekido.bot.core.TraceSink;
 
 /**
  * Runs the original algorithm and executes its decisions. Two capture modes, same logic:
@@ -289,6 +290,23 @@ final class BotEngine {
         logic = new HybridLogic(settings.getTolerance(), settings.isPredictive());
         logic.setPeriodScalePercent(settings.getSpeedPercent());
         logic.reset(now);
+        logic.setTraceSink(new TraceSink() {
+            @Override
+            public void line(String text) {
+                TraceLog.add(text);
+            }
+        });
+
+        TraceLog.clear();
+        final BotSettings.Layout lp = settings.getLayout(false);
+        final BotSettings.Layout ll = settings.getLayout(true);
+        TraceLog.add("START mode=" + (fastMode ? "fast" : "slow") + " predictive=" + settings.isPredictive()
+                + " tol=" + settings.getTolerance() + " speed=" + settings.getSpeedPercent() + "%"
+                + " tapMs=" + settings.getTapDurationMs() + " taps(L%,R%,Y%)=" + settings.getTapLeftXPercent()
+                + "," + settings.getTapRightXPercent() + "," + settings.getTapYPercent()
+                + " layoutPortrait(scale%,offX,offY)=" + lp.scalePercent + "," + lp.offsetXPermille + ","
+                + lp.offsetYPermille + " layoutLandscape=" + ll.scalePercent + "," + ll.offsetXPermille + ","
+                + ll.offsetYPermille + " uptimeMs=" + now);
 
         status = new BotStatus();
         status.captureIntervalMs = backoff.intervalMs();

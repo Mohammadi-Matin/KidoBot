@@ -1,6 +1,8 @@
 package app.karatekido.bot.ui;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionConfig;
@@ -26,6 +28,7 @@ import app.karatekido.bot.platform.BotLog;
 import app.karatekido.bot.platform.BotStatus;
 import app.karatekido.bot.platform.CaptureService;
 import app.karatekido.bot.platform.FastCapture;
+import app.karatekido.bot.platform.TraceLog;
 import app.karatekido.bot.platform.DebugFrameListener;
 import app.karatekido.bot.platform.TelegramPackages;
 
@@ -142,6 +145,27 @@ public class MainActivity extends Activity {
                         Uri.parse("package:" + getPackageName())));
             }
         }), Ui.matchWrap(this, 0));
+
+        final LinearLayout traceRow = new LinearLayout(this);
+        traceRow.setOrientation(LinearLayout.HORIZONTAL);
+        traceRow.addView(Ui.button(this, "Share trace", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "KarateKidoBot trace")
+                        .putExtra(Intent.EXTRA_TEXT, TraceLog.text());
+                startActivity(Intent.createChooser(send, "Share trace"));
+            }
+        }), half);
+        traceRow.addView(Ui.button(this, "Copy trace", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("KarateKidoBot trace", TraceLog.text()));
+                Toast.makeText(MainActivity.this, "Trace copied.", Toast.LENGTH_SHORT).show();
+            }
+        }), half);
+        col.addView(traceRow, Ui.matchWrap(this, 0));
 
         col.addView(Ui.text(this, "Statistics", 16, true), Ui.matchWrap(this, 16));
         statsView = Ui.text(this, "", 14, false);

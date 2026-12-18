@@ -110,6 +110,11 @@ public final class KarateKidoLogic {
                 plannedFast && !switched, false, switched, period);
     }
 
+    /** "Not sure yet, wait for the next clean frame": no tap, state untouched. */
+    public Decision holdDecision(boolean valid) {
+        return new Decision(Action.NONE, state, valid, false, false, false, PERIOD_NORMAL_MS);
+    }
+
     public int getSide() {
         return state;
     }

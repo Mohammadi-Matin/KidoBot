@@ -5,6 +5,7 @@ import static app.karatekido.bot.core.OriginalConstants.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Look-ahead for the tree: reads the branches high up (where chopped, flying logs never reach),
@@ -17,19 +18,22 @@ import java.util.List;
  * the n-th tap chops. An observation made after {@code T} taps that sees a branch in slot j
  * describes tap index {@code T + j}. Labels: bit 1 = branch on the left lane, bit 2 = right lane.
  *
- * <p>Everything is measured, not assumed: the segment height is derived from how far the branches
- * move per tap, the vertical phase from where they rest, and a possible constant visibility lag from
- * comparing the memory with the original danger window during the warm-up taps.
+ * <p>Robustness comes from redundancy, not from trusting one reading: every segment is read in
+ * slots 7..2 as it travels down and the readings vote; a frame only counts once the tree has
+ * stopped moving (judged from the image itself, not from timing); and the memory is cross-checked
+ * against every new frame.
  */
 public final class TreePlanner {
     public static final int UNKNOWN = -1;
     public static final double DANGER_CENTER_Y = 602.5; // middle of the original window y=583..622
     public static final double DEFAULT_SEG = 75.0;      // starting guess (= lane distance 74 + margin)
     public static final int J_CLEAN = 2;                // first slot considered free of flying debris
-    public static final int J_MAX = 5;                  // highest slot read
+    public static final int J_MAX = 7;                  // highest slot read (8 segments are on screen)
+    /** From this slot up the HUD/timer bar may hide branches: only "branch seen" counts, never "none". */
+    public static final int J_SOFT = 6;
     public static final int WARMUP_TAPS = 6;
-    public static final long SETTLE_MS = 100;           // tap effect fully visible after this
-    public static final long LONG_SETTLE_MS = 200;      // ... always settled after this
+    public static final long SETTLE_MS = 100;           // fallback when no branch is visible to watch
+    public static final long LONG_SETTLE_MS = 200;      // always settled (or the tap was dropped) after this
 
     public static final class Plan {
         public final int side;
@@ -42,8 +46,10 @@ public final class TreePlanner {
     }
 
     private final KarateKidoLogic wood;
+    private TraceSink sink;
 
     private long tapCount;
+    private long tapsIssued;
     private long lastTapAt = Long.MIN_VALUE / 4;
 
     private double seg = DEFAULT_SEG;
@@ -53,7 +59,13 @@ public final class TreePlanner {
     private double phase;
     private boolean phaseLocked;
 
+    // calm detection (from the image): after a tap wait until the branches moved and stopped again
     private List<double[]> prevRuns;
+    private List<double[]> runsAtTap;
+    private boolean awaitingEffect;
+    private boolean effectSeen;
+    private boolean lastFrameCalm;
+
     private List<double[]> refRuns;
     private long refTap = -1;
     private long lastAcceptedAt = Long.MIN_VALUE / 4;
@@ -63,7 +75,7 @@ public final class TreePlanner {
 
     private boolean offsetKnown;
     private int offset;
-    private final int[] score = new int[4]; // offsets -2..+1
+    private final double[] score = new double[4]; // offsets -2..+1
     private int informativeSamples;
     private long calibrationStartTap;
     private int conflictLevel;
@@ -75,9 +87,20 @@ public final class TreePlanner {
         Arrays.fill(stamp, Long.MIN_VALUE);
     }
 
+    public void setTraceSink(TraceSink sink) {
+        this.sink = sink;
+    }
+
+    private void event(long nowMs, String text) {
+        if (sink != null) {
+            sink.line(String.format(Locale.US, "E %d %s", nowMs, text));
+        }
+    }
+
     /** Forget everything (new run). */
     public void reset() {
         tapCount = 0;
+        tapsIssued = 0;
         lastTapAt = Long.MIN_VALUE / 4;
         seg = DEFAULT_SEG;
         segLocked = false;
@@ -85,6 +108,10 @@ public final class TreePlanner {
         phase = 0;
         phaseLocked = false;
         prevRuns = null;
+        runsAtTap = null;
+        awaitingEffect = false;
+        effectSeen = false;
+        lastFrameCalm = true;
         refRuns = null;
         refTap = -1;
         lastAcceptedAt = Long.MIN_VALUE / 4;
@@ -110,10 +137,18 @@ public final class TreePlanner {
 
     public void onTap(long nowMs) {
         tapCount++;
+        tapsIssued++;
         lastTapAt = nowMs;
+        awaitingEffect = true;
+        effectSeen = false;
+        runsAtTap = prevRuns;
         if (!offsetKnown && segLocked) {
-            maybeFinishCalibration();
+            maybeFinishCalibration(nowMs);
         }
+    }
+
+    public long lastTapAt() {
+        return lastTapAt;
     }
 
     // ---- perception -------------------------------------------------------------------
@@ -180,7 +215,30 @@ public final class TreePlanner {
     }
 
     /**
-     * Feed a FRESH frame. Returns true if the frame was a settled, consistent observation that
+     * Calm = the tree has finished reacting to the last tap, judged from the image: its branches
+     * moved (the tap took effect) and then stopped. Independent of frame rate and latency. If there
+     * is nothing to watch, or nothing happened for a long time, time decides.
+     */
+    private boolean judgeCalm(List<double[]> runs, boolean same, long nowMs) {
+        if (!awaitingEffect) {
+            return true;
+        }
+        final long since = nowMs - lastTapAt;
+        if (!effectSeen && runsAtTap != null && !sameRuns(runs, runsAtTap)) {
+            effectSeen = true;
+        }
+        final boolean blind = (runsAtTap == null || runsAtTap.isEmpty()) && runs.isEmpty();
+        final boolean calm = (effectSeen && same)
+                || (blind && since >= SETTLE_MS)
+                || since >= LONG_SETTLE_MS;
+        if (calm) {
+            awaitingEffect = false;
+        }
+        return calm;
+    }
+
+    /**
+     * Feed a FRESH frame. Returns true if the frame was a calm, consistent observation that
      * has been added to the memory.
      */
     public boolean observe(PixelSource px, long nowMs) {
@@ -188,17 +246,16 @@ public final class TreePlanner {
         final boolean same = sameRuns(runs, prevRuns);
         prevRuns = runs;
 
-        final long since = nowMs - lastTapAt;
-        final boolean settled = tapCount == 0 || since >= LONG_SETTLE_MS || (since >= SETTLE_MS && same);
-        if (!settled) {
+        lastFrameCalm = judgeCalm(runs, same, nowMs);
+        if (!lastFrameCalm) {
             return false;
         }
 
-        // 1. learn the segment height from how far branches moved between settled frames
+        // 1. learn the segment height from how far branches moved between calm frames
         if (refRuns != null) {
             final long between = tapCount - refTap;
             if (between >= 1 && between <= 2) {
-                measureSegment(refRuns, runs, (int) between);
+                measureSegment(refRuns, runs, (int) between, nowMs);
             }
         }
         if (refRuns == null || tapCount - refTap >= 1) {
@@ -209,16 +266,24 @@ public final class TreePlanner {
             return false;
         }
 
-        // 2. vertical phase of the resting branches
-        if (!runs.isEmpty()) {
-            final double first = wrap((DANGER_CENTER_Y - runs.get(0)[1]) / seg);
+        // 2. vertical phase of the resting branches, from the reliable slots only
+        final List<double[]> core = new ArrayList<>();
+        for (double[] r : runs) {
+            final double pos = (DANGER_CENTER_Y - r[1]) / seg;
+            final double ref = phaseLocked ? phase : 0.0;
+            if (Math.rint(pos - ref) < J_SOFT) {
+                core.add(r);
+            }
+        }
+        if (!core.isEmpty()) {
+            final double first = wrap((DANGER_CENTER_Y - core.get(0)[1]) / seg);
             final double ref = phaseLocked ? phase : first;
             double sum = 0;
-            for (double[] r : runs) {
+            for (double[] r : core) {
                 sum += wrap(wrap((DANGER_CENTER_Y - r[1]) / seg) - ref);
             }
-            final double mean = ref + sum / runs.size();
-            for (double[] r : runs) {
+            final double mean = ref + sum / core.size();
+            for (double[] r : core) {
                 if (Math.abs(wrap(wrap((DANGER_CENTER_Y - r[1]) / seg) - mean)) > 0.25) {
                     return false; // runs do not sit on one lattice: debris or mid-animation
                 }
@@ -227,11 +292,12 @@ public final class TreePlanner {
             phaseLocked = true;
         }
 
-        // 3. label slots J_CLEAN..J_MAX
+        // 3. label slots J_CLEAN..J_MAX (runs off the lattice, e.g. HUD, are ignored)
         final int[] bits = new int[J_MAX + 1];
         for (double[] r : runs) {
-            final int slot = (int) Math.rint((DANGER_CENTER_Y - r[1]) / seg - phase);
-            if (slot >= J_CLEAN && slot <= J_MAX) {
+            final double pos = (DANGER_CENTER_Y - r[1]) / seg - phase;
+            final int slot = (int) Math.rint(pos);
+            if (slot >= J_CLEAN && slot <= J_MAX && Math.abs(pos - slot) <= 0.25) {
                 bits[slot] |= (r[0] == 0 ? 1 : 2);
             }
         }
@@ -240,19 +306,18 @@ public final class TreePlanner {
         //    matching the memory shifted by whole chops: correct the count instead of giving up.
         int[] now0 = evaluate(bits, 0);
         if (now0[1] >= 1) {
-            int shift = 0;
-            int candidates = 0;
-            for (int d : new int[]{-1, 1, -2, 2}) {
+            // The tree never advances by itself, so the only way to be out of step is a tap that did
+            // not happen: try one missed tap first, then two. (Forward shifts are not plausible, and
+            // with a repeating branch pattern they would look just as good, so they are never tried.)
+            for (int d = -1; d >= -2; d--) {
                 final int[] c = evaluate(bits, d);
                 if (c[1] == 0 && c[2] >= 1) {
-                    shift = d;
-                    candidates++;
+                    tapCount += d;
+                    shifts++;
+                    event(nowMs, "SHIFT " + d + " (a tap was ignored by the game) -> tree index " + tapCount);
+                    now0 = evaluate(bits, 0);
+                    break;
                 }
-            }
-            if (candidates == 1) {
-                tapCount += shift;
-                shifts++;
-                now0 = evaluate(bits, 0);
             }
         }
         if (now0[1] >= 2 && now0[1] > now0[0]) {
@@ -262,13 +327,15 @@ public final class TreePlanner {
         }
         if (conflictLevel >= 6) {
             resets++;
-            clearMemoryAndCalibration(true) ; // lost alignment: fall back to the original logic and re-learn
+            event(nowMs, "RESET memory contradicted the screen -> back to the original logic");
+            clearMemoryAndCalibration(true);
             return false;
         }
         for (int j = J_CLEAN; j <= J_MAX; j++) {
-            if (bits[j] != 3) {
-                vote(tapCount + j, bits[j]);
+            if (bits[j] == 3 || (j >= J_SOFT && bits[j] == 0)) {
+                continue; // up high only "branch seen" is evidence; "nothing" may be the HUD
             }
+            vote(tapCount + j, bits[j]);
         }
         lastAcceptedAt = nowMs;
         return true;
@@ -280,7 +347,7 @@ public final class TreePlanner {
         int mismatches = 0;
         int informative = 0;
         for (int j = J_CLEAN; j <= J_MAX; j++) {
-            if (bits[j] == 3) {
+            if (bits[j] == 3 || (j >= J_SOFT && bits[j] == 0)) {
                 continue;
             }
             final int known = label(tapCount + d + j, 2);
@@ -299,7 +366,7 @@ public final class TreePlanner {
         return new int[]{matches, mismatches, informative};
     }
 
-    private void measureSegment(List<double[]> prev, List<double[]> cur, int taps) {
+    private void measureSegment(List<double[]> prev, List<double[]> cur, int taps, long nowMs) {
         final double expect = seg * taps;
         for (double[] c : cur) {
             double best = Double.NaN;
@@ -327,6 +394,7 @@ public final class TreePlanner {
                 seg = median;
                 segLocked = true;
                 clearMemoryAndCalibration(false); // earlier labels used a guessed height; warm-up keeps counting
+                event(nowMs, String.format(Locale.US, "SEG locked at %.1f ref px", seg));
             }
         }
     }
@@ -367,6 +435,11 @@ public final class TreePlanner {
         return best;
     }
 
+    private int votesFor(long key) {
+        final int i = (int) (key & 127);
+        return stamp[i] == key ? votes[i][0] + votes[i][1] + votes[i][2] : 0;
+    }
+
     // ---- warm-up calibration against the original danger window ------------------------------
 
     /**
@@ -375,8 +448,13 @@ public final class TreePlanner {
      * absorbs any constant visibility lag.
      */
     public void calibrate(int dangerBits, long nowMs) {
-        if (offsetKnown || !segLocked || nowMs - lastAcceptedAt > 40) {
+        if (!segLocked || nowMs - lastAcceptedAt > 40) {
             return;
+        }
+        if (offsetKnown) {
+            for (int i = 0; i < score.length; i++) {
+                score[i] *= 0.98; // slowly forget, so the alignment keeps being re-checked during play
+            }
         }
         boolean informative = false;
         for (int o = -2; o <= 1; o++) {
@@ -394,9 +472,23 @@ public final class TreePlanner {
         if (informative) {
             informativeSamples++;
         }
+        if (offsetKnown) {
+            // Self-healing: a different alignment must be clearly, repeatedly better to take over.
+            int best = 0;
+            for (int i = 1; i < score.length; i++) {
+                if (score[i] > score[best]) {
+                    best = i;
+                }
+            }
+            final int cur = offset + 2;
+            if (best != cur && score[best] - score[cur] >= 12) {
+                offset = best - 2;
+                event(nowMs, "RE-ALIGNED offset " + offset + " scores " + Arrays.toString(score));
+            }
+        }
     }
 
-    private void maybeFinishCalibration() {
+    private void maybeFinishCalibration(long nowMs) {
         final long taps = tapCount - calibrationStartTap;
         if (taps < WARMUP_TAPS || informativeSamples < 2) {
             if (taps > 40) { // no usable evidence: start over rather than guess
@@ -412,15 +504,21 @@ public final class TreePlanner {
                 best = i;
             }
         }
-        int second = Integer.MIN_VALUE;
+        double second = -1e9;
         for (int i = 0; i < score.length; i++) {
             if (i != best && score[i] > second) {
                 second = score[i];
             }
         }
-        if (score[best] - second >= 3) {
+        // Offset 0 is what the image-based calm detection should give; anything else needs much
+        // stronger evidence (flying logs in the danger window can fake a weak signal).
+        final boolean ok = best == 2
+                ? score[best] - second >= 3
+                : informativeSamples >= 4 && score[best] - score[2] >= 6 && score[best] - second >= 6;
+        if (ok) {
             offset = best - 2;
             offsetKnown = true;
+            event(nowMs, "CALIBRATED offset " + offset + " scores " + Arrays.toString(score));
         } else if (taps > 40) {
             Arrays.fill(score, 0);
             informativeSamples = 0;
@@ -440,6 +538,15 @@ public final class TreePlanner {
         }
         final int l0 = labelAhead(0);
         return l0 != UNKNOWN && l0 != 3;
+    }
+
+    /**
+     * Sure enough to tap: the previous tap has visibly taken effect (or was seen not to), the segment
+     * about to be chopped was read at least twice, and the memory has not recently disagreed with the
+     * screen. Otherwise the caller waits for a clean frame.
+     */
+    public boolean confident() {
+        return ready() && !awaitingEffect && conflictLevel == 0 && votesFor(tapCount + offset) >= 2;
     }
 
     private static boolean endangers(int side, int lab) {
@@ -490,6 +597,19 @@ public final class TreePlanner {
         return shifts;
     }
 
+    public boolean lastFrameCalm() {
+        return lastFrameCalm;
+    }
+
+    private String aheadString(int n) {
+        final StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < n; k++) {
+            final int l = labelAhead(k);
+            sb.append(l == UNKNOWN ? '?' : l == 0 ? '.' : l == 1 ? 'L' : l == 2 ? 'R' : 'X');
+        }
+        return sb.toString();
+    }
+
     public String describe() {
         if (!segLocked) {
             return "learning tree size (" + Math.min(segSampleCount, 4) + "/4)";
@@ -497,11 +617,17 @@ public final class TreePlanner {
         if (!offsetKnown) {
             return "warm-up " + Math.min(tapCount - calibrationStartTap, WARMUP_TAPS) + "/" + WARMUP_TAPS;
         }
-        final StringBuilder sb = new StringBuilder("PREDICTIVE next: ");
-        for (int k = 0; k < 6; k++) {
-            final int l = labelAhead(k);
-            sb.append(l == UNKNOWN ? '?' : l == 0 ? '.' : l == 1 ? 'L' : l == 2 ? 'R' : 'X');
-        }
-        return sb.toString();
+        return "PREDICTIVE next: " + aheadString(8);
+    }
+
+    /** Compact internal state for the trace. */
+    public String traceState() {
+        return String.format(Locale.US, "seg=%.1f off=%d ahead=%s v0=%d conf=%d calm=%d shifts=%d resets=%d",
+                seg, offset, offsetKnown ? aheadString(8) : "-", votesFor(tapCount + offset), conflictLevel,
+                lastFrameCalm ? 1 : 0, shifts, resets);
+    }
+
+    public long tapIndex() {
+        return tapCount;
     }
 }

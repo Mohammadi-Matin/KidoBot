@@ -134,7 +134,10 @@ final class SimGame {
                     return WOOD;
                 }
             }
-            for (int j = 0; j < 7; j++) {
+            if (y < Y_D - 5.9 * p.seg) {
+                return 0x336699; // HUD / timer bar hides the top of the tree
+            }
+            for (int j = 0; j < 8; j++) {
                 if ((lab[j] & (lane == 0 ? 1 : 2)) != 0) {
                     final double yc = Y_D - (j + off) * p.seg + p.branchOffset;
                     if (Math.abs(y - yc) <= p.branchThickness / 2) {

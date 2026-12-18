@@ -2,6 +2,9 @@ package app.karatekido.bot.core;
 
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import java.util.ArrayDeque;
 import java.util.Deque;
 
@@ -117,5 +120,65 @@ public class HybridSimTest {
         }
         assertTrue(h.planner().isSegmentLocked());
         assertTrue("measured " + h.planner().segmentHeight(), Math.abs(h.planner().segmentHeight() - 62) < 3);
+    }
+
+    @Test
+    public void recoversFromTapsTheGameIgnores() {
+        final SimGame.Params p = new SimGame.Params();
+        p.debrisProb = 0;
+        p.dropTapProb = 0.06; // far more than a real device should ever do
+        int lost = 0;
+        for (int s = 1; s <= 20; s++) {
+            if (play(true, s, 300, p) < 300) {
+                lost++;
+            }
+        }
+        assertTrue("lost " + lost + " of 20", lost <= 2);
+    }
+
+    @Test
+    public void tracesEveryTapAndTheSwitchToPrediction() {
+        final SimGame.Params p = new SimGame.Params();
+        p.debrisProb = 0;
+        p.dropTapProb = 0;
+        final SimGame game = new SimGame(p, 11);
+        final HybridLogic h = new HybridLogic(0, true);
+        h.reset(0);
+        final List<String> lines = new ArrayList<>();
+        h.setTraceSink(lines::add);
+        final Deque<Frame> pending = new ArrayDeque<>();
+        PixelSource latest = null;
+        boolean unseen = false;
+        for (long t = 0; t < 6000 && !game.dead; t++) {
+            game.advance(t);
+            if (t % 16 == 0) {
+                pending.add(new Frame(game.snapshot(t), t + 20));
+            }
+            while (!pending.isEmpty() && pending.peek().deliverAt <= t) {
+                latest = pending.poll().px;
+                unseen = true;
+            }
+            if (t % 5 == 0 && latest != null && unseen) {
+                final KarateKidoLogic.Decision d = h.step(latest, t, true);
+                unseen = false;
+                if (d.action != KarateKidoLogic.Action.NONE) {
+                    game.scheduleTap(t, d.action == KarateKidoLogic.Action.TAP_RIGHT ? 1 : 0);
+                }
+            }
+        }
+        boolean orig = false;
+        boolean plan = false;
+        boolean seg = false;
+        for (String l : lines) {
+            orig |= l.contains(" ORIG ");
+            plan |= l.contains(" PLAN ");
+            seg |= l.contains("SEG locked");
+        }
+        assertTrue("original-logic taps traced (warm-up)", orig);
+        assertTrue("planned taps traced", plan);
+        assertTrue("segment lock traced", seg);
+        assertTrue(h.isPredictiveActive());
+        assertTrue(h.describe().startsWith("PREDICTIVE next: "));
+        assertTrue(h.describe().length() == "PREDICTIVE next: ".length() + 8);
     }
 }

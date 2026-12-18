@@ -33,7 +33,9 @@ public final class BotLog {
 
     private static synchronized void add(String msg) {
         final long s = (System.currentTimeMillis() - T0) / 1000;
-        LINES.addLast(String.format(Locale.US, "[%d:%02d] %s", s / 60, s % 60, msg));
+        final String stamped = String.format(Locale.US, "[%d:%02d] %s", s / 60, s % 60, msg);
+        LINES.addLast(stamped);
+        TraceLog.add(stamped);
         while (LINES.size() > MAX_LINES) {
             LINES.removeFirst();
         }
