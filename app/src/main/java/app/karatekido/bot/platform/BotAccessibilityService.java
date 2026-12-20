@@ -98,6 +98,7 @@ public class BotAccessibilityService extends AccessibilityService implements Bot
     // ---- BotEngine.Host --------------------------------------------------------------------
 
     @Override
+    @SuppressWarnings("deprecation") // recycle() is a no-op from API 33 but still needed on API 30-32
     public String foregroundPackage() {
         String pkg = null;
         AccessibilityNodeInfo root = null;

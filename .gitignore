@@ -1,12 +1,22 @@
-*.iml
+# Gradle / Android
 .gradle/
-/local.properties
-/.idea/
-.DS_Store
 /build/
+app/build/
 /captures/
+/local.properties
 .externalNativeBuild/
 .cxx/
-app/build/
 *.apk
 *.aab
+*.keystore
+*.jks
+
+# IDEs / OS
+*.iml
+/.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

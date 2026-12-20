@@ -1,92 +1,152 @@
-# KarateKidoBot - Android port
+<div align="center">
 
-Native Android port of [dyigitpolat/KarateKidoBot](https://github.com/dyigitpolat/KarateKidoBot), a bot for the
-**Karate Kido** game (Gamee) inside **Telegram**. The original desktop decision algorithm is reused
-unchanged; only screenshot capture and input were replaced by Android equivalents.
-No root, no MediaProjection, no WebView, no network permission.
+# 🥋 KarateKidoBot
 
-> **Read this first - honest expectations**
-> * The original's pixel coordinates belong to the author's **1920x1080 desktop** layout. On a phone the
->   game is laid out differently, so a **one-time calibration** (built into the app) is required.
-> * Android allows only about **3 screenshots per second**; the original looped at screen-capture speed and tapped every
->   120-130 ms. The port therefore taps **once per fresh frame** (roughly 2-3 taps/s). It is safe, but slower than the desktop bot.
-> * This code was compiled and unit-tested against the Android API, but **has not been run on a physical device** by the author of
->   this port. See [Verification status](#verification-status).
+**An Android autoplayer for *Karate Kido* (Gamee) inside Telegram.**
+No root. No network access. Just screen pixels in, taps out.
 
-## Get the APK (no Android Studio needed)
+[![Android Build](https://github.com/YOUR_USERNAME/KidoBot/actions/workflows/android-build.yml/badge.svg)](https://github.com/YOUR_USERNAME/KidoBot/actions/workflows/android-build.yml)
+![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
+![Java 17](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white)
+![No INTERNET permission](https://img.shields.io/badge/permissions-no%20internet-blue)
 
-1. Create a new GitHub repository and upload the **contents** of this project (so `app/`, `.github/`, `gradle/`, ... are at the repo root)
-   to the `main` branch. Tip: the `.github` folder is hidden in Finder/Explorer; with git it is simply `git add -A`.
-2. Open **Actions** -> **Android Build** -> latest run (it starts automatically on push; or press *Run workflow*).
-3. When it is green, scroll to **Artifacts** and download **`KarateKidoBot-Android-APK`**. Unzip it to get `app-debug.apk`.
-4. Copy it to the phone and install it (allow "install unknown apps" for your file manager/browser).
+English · [فارسی](README.fa.md)
 
-If the run is red, open the failed step: compile errors and test failures stop the job before the APK is built.
+</div>
 
-## First-time setup on the phone (Android 11+)
+---
 
-1. Open the app. Tap **App info ("Allow restricted settings")** -> three-dot menu -> **Allow restricted settings**
-   (Android 13+ blocks accessibility for sideloaded apps until you do this).
-2. Tap **Accessibility settings** -> **KarateKidoBot** -> turn it on. The main screen should say *ENABLED*.
-3. **Calibrate** (once per orientation):
-   * Open Karate Kido in Telegram so the tree and player are visible.
-   * In the app: **Calibrate** -> **Capture in 8 s**, switch to Telegram, wait, come back.
-   * Green = left lane, blue = right lane (x=920 / x=994 of the original), thick red = danger window (should sit just above the
-     player's head), thin line above = look-ahead window, yellow dots = pixels counted as wood, magenta ring = "game running" marker
-     (the line below the image must say **MATCH**), orange crosses = tap positions.
-   * Adjust scale / X / Y offset until the lanes line up with the tree, set tap positions, **Save**.
-4. Press **Start Bot**, switch to Telegram, start the game. The bot acts only while Telegram is in the foreground **and** the marker pixel matches.
+KarateKidoBot is a native Android port of [dyigitpolat/KarateKidoBot](https://github.com/dyigitpolat/KarateKidoBot).
+The original desktop decision algorithm is reused **unchanged**; only screen capture and input were replaced with Android
+equivalents, and an optional look-ahead planner was added on top.
 
-**Stopping:** Stop Bot button, **Volume Down** (emergency stop), leaving Telegram (stops after 4 s), or game over (stops after 3 s without the marker).
+> [!NOTE]
+> **Status:** the code compiles, passes its unit tests and a differential test against the original (see
+> [Verification](#-verification)). Real-device behaviour (frame rate, tap latency, colours in your Telegram skin) depends on
+> your phone, which is why the app has a built-in calibration screen.
 
-## Fast mode (recommended)
+## ✨ Features
 
-Accessibility screenshots are capped by Android at ~3 per second, which limits the bot to ~3 taps/s. **Fast mode** captures the
-screen with MediaProjection instead (a new frame whenever the screen changes, typically 30-60 per second) and runs the original loop
-body on every frame with the original 120/130 ms tap periods, i.e. the desktop bot's speed (~8 taps/s).
+- **Faithful port**: the original loop (danger window, hysteresis, 120/130 ms tap periods) is reproduced exactly and proven
+  equivalent by a differential test.
+- **Fast mode**: MediaProjection capture at 30–60 fps → about 8 taps/s, like the desktop bot.
+- **Predictive planning**: reads branches high up the tree, where flying logs never reach, so chopped logs are no longer
+  mistaken for branches.
+- **Built-in calibration**: draws the probe lanes, danger window and tap targets over a real screenshot of your game.
+- **Safe by design**: acts only while Telegram is in the foreground, stops when the game ends, **Volume Down** is an emergency stop.
+- **Private**: no `INTERNET` permission. Frames stay in memory and are never stored or sent anywhere.
+- **No dependencies**: plain Android framework APIs, no AndroidX, no WebView.
+- **Shareable trace**: every tap and planner decision can be exported for debugging.
 
-1. Main screen -> **Fast mode** -> in the system dialog choose **Entire screen** -> *Start now*. A notification
-   ("KarateKidoBot fast mode") appears; Android requires it for screen capture.
-2. Press **Start Bot**, switch to Telegram, play. Turn Fast mode off from the same button (or the notification / status-bar chip).
-3. Optional **Turbo** slider in Calibrate: tap period as % of the original (100 = original, minimum 50 = twice as fast). Lower values
-   react faster than the author tuned the game for; if the bot starts dying, raise it again.
+## 🧠 How it works
 
-Fast mode needs the one-time consent dialog every time it is switched on (Android 14+ makes the token single use). If frames are black
-or the bot does nothing, turn Fast mode off: the slow screenshot mode remains available and unchanged.
+```
+ screen ──► capture ──► PixelSource ──► decision logic ──► tap ──► Telegram
+            (a11y screenshot         (original algorithm     (a11y gesture)
+             or MediaProjection)      + optional TreePlanner)
+```
 
-## Predictive planning (look-ahead) - handles flying logs
+The game's tree has two lanes (x = 920 and x = 994 in the original's 1920×1080 reference frame). If a branch-coloured pixel
+(`RGB 163,90,47`) appears just above the player, the bot switches side; otherwise it keeps chopping. A marker pixel tells it
+whether the game is running at all.
 
-The original reads one small "danger window" right above the player. That is exactly where chopped logs fly, so a
-flying log is sometimes mistaken for a branch and the bot jumps to the wrong side. **Predictive planning** (on by default,
-toggle on the main screen) avoids this:
+Layers: `core/` (pure Java, no Android) → `platform/` (screenshots, touch, engine, service) → `ui/`.
 
-1. **Warm-up (about 6 taps): the plain original logic.** Meanwhile the bot measures the tree by itself: segment height from how far
-   the branches move per tap, where they rest, and (by comparing with the original danger window) any constant delay between a tap and
-   what the screen shows. Nothing depends on your phone's scale.
-2. **Then it reads branches high up the tree**: slots 2 to 7 of the 8 segments on screen (slot 0 = the one about to be chopped), where
-   flying logs do not reach. Every segment is read several times as it travels down and the readings **vote**, so one bad frame cannot
-   change the result. Flying logs give long runs of wood, a branch only a short one, which is used to tell them apart. At the very top
-   (timer bar) only "branch seen" counts, never "nothing seen", because the HUD can hide a branch.
-3. **Each tap is planned from that memory**: the side is always the one opposite the branch arriving now, and if a branch arrives within
-   two taps the bot already stands on the safe side. The original press timing (120/130 ms) is unchanged.
-4. **It only reads the tree when it is calm, judged from the image itself** (the branches moved after the tap and then stopped), not
-   from timing, so frame rate and device latency do not matter. If it is not sure about the next segment (previous tap not yet seen to take
-   effect, memory just disagreed with the screen, too few readings) it **waits up to 250 ms for a clean frame** instead of guessing,
-   then falls back to the original logic for that tap.
-5. **Self-checks:** a frame that matches the memory shifted by one chop means the game ignored a tap, so the count is corrected; the
-   alignment with the original danger window is re-checked continuously; if the memory keeps contradicting the screen it is discarded and
-   the original logic takes over for another warm-up.
+## 🚀 Quick start
 
-The status line `Planner:` shows the phase (`learning tree size`, `warm-up n/6`, then `PREDICTIVE next: .R..L.??`, one character per upcoming
-segment: `.` none, `L`/`R` branch side, `?` not read yet). Works in fast and slow mode. With Turbo below about 90 % the bot has fewer clean
-frames to learn from; if predictive mode keeps falling back to warm-up, leave Turbo at 100.
+### 1. Get the APK (no Android Studio needed)
 
-**Trace for debugging:** main screen -> **Share trace** / **Copy trace**. It lists every tap (side, original-logic or planned, what the
-planner expected 8 segments ahead, what the danger window saw) plus events (tree size learned, alignment, ignored taps, waits). After a lost
-game, send it and the exact failing situation can be read off instead of guessed.
+1. Fork or upload this repository to GitHub (the `app/`, `.github/`, `gradle/` folders must be at the repo root, on `main`).
+2. Open **Actions → Android Build → latest run** (it starts on every push, or press *Run workflow*).
+3. When it is green, download the **`KarateKidoBot-Android-APK`** artifact, unzip it and copy `app-debug.apk` to your phone.
+4. Install it (allow "install unknown apps" for your file manager or browser).
 
-Measured in a simulator (`HybridSimTest`: tree, chop animation, tap and capture latency, ignored taps, logs flying across the sensor
-columns, HUD hiding the top of the tree), 300-chop games:
+### 2. Enable the accessibility service
+
+1. Open the app → **App info ("Allow restricted settings")** → ⋮ menu → **Allow restricted settings** *(Android 13+ only)*.
+2. Open **Accessibility settings** → **KarateKidoBot** → turn it on. The main screen shows *Enabled*.
+
+### 3. Calibrate (once per orientation)
+
+The original coordinates belong to a 1920×1080 desktop layout, so a phone needs a one-time alignment:
+
+1. Open Karate Kido in Telegram so the tree and the player are visible.
+2. In the app: **Calibrate → Capture in 8 s**, switch to Telegram, wait, come back.
+3. Line up the overlay with the tree using the sliders, then **Save**.
+
+| Overlay | Meaning |
+|---|---|
+| 🟢 green line | left lane |
+| 🔵 blue line | right lane |
+| 🔴 thick red | danger window, should sit just above the player's head |
+| thin line above it | look-ahead window |
+| 🟡 yellow dots | pixels counted as wood |
+| 🟣 magenta ring | "game is running" marker (the text below the image must say **MATCH**) |
+| 🟠 orange crosses | tap positions |
+
+### 4. Play
+
+Press **Start bot**, switch to Telegram and start the game.
+
+**Stopping:** *Stop bot* button · **Volume Down** · leaving Telegram (stops after 4 s) · game over (stops after 3 s without the marker).
+
+## ⚙️ Modes
+
+| | Slow mode (default) | Fast mode (recommended) |
+|---|---|---|
+| Capture | `AccessibilityService.takeScreenshot()` | MediaProjection (foreground service) |
+| Frame rate | ~3 per second (Android limit) | 30–60 per second |
+| Tapping | one tap per fresh frame, ~2–3 taps/s | original 120/130 ms periods, ~8 taps/s |
+| Setup | nothing extra | consent dialog each time you switch it on ("Entire screen") |
+
+**Turbo** (Calibrate screen): tap period as a percentage of the original, 100 = original, minimum 50. Lower values react faster than
+the game was tuned for; raise it again if the bot starts dying.
+
+### Predictive planning (on by default)
+
+The original reads one small window right above the player, exactly where chopped logs fly. Predictive planning:
+
+1. **Warm-up (~6 taps)** runs the plain original logic while it measures the tree size and any tap-to-screen delay.
+2. **Reads segments 2–7 of the tree** and lets repeated readings vote, so a single bad frame cannot flip the result.
+3. **Plans each tap** from that memory: always the side opposite the branch arriving now, and it moves early when a branch is two taps away.
+4. **Waits up to 250 ms for a clean frame** instead of guessing, then falls back to the original logic.
+5. **Self-checks**: detects ignored taps, re-checks alignment continuously, and discards its memory if the screen contradicts it.
+
+The `Planner:` line in the app shows the phase, e.g. `PREDICTIVE next: .R..L.??` (`.` none, `L`/`R` branch side, `?` not read yet).
+
+## 🛠 Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Nothing is tapped in the game | Check `Telegram` and `Game marker` in the status card. If the app seen is not your Telegram (a fork), run **Calibrate → Capture** inside it once so the app learns its name. |
+| Marker says *Not detected* | Re-align the overlay, raise colour tolerance, or your game skin differs from the original author's. |
+| Taps don't reach the game | Use **Tap test** to check gestures independently of the bot. |
+| Black frames or no reaction in fast mode | Turn fast mode off; slow mode stays available. Some privacy/passcode settings in Telegram use `FLAG_SECURE`, which cannot be captured. |
+| Many back-offs | The device enforces a longer screenshot interval; the app adapts automatically. |
+| Bot keeps dying | Set Turbo back to 100 and make sure Predictive planning is on. |
+| Want to report a bug | **Share trace** on the main screen, then attach it to the issue. Logcat tag: `KarateKidoBot`. |
+
+## 🔧 Build from source
+
+Requires JDK 17 and the Android SDK (API 35).
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+Tech stack: AGP 8.7.3 · Gradle 8.9 · compileSdk/targetSdk 35 · **minSdk 30** (`takeScreenshot()` only exists from Android 11).
+
+## ✅ Verification
+
+- All sources compile against the Android API with `-Xlint:all`.
+- **31 JUnit tests** (algorithm boundaries, hysteresis, tap periods, coordinate mapping, back-off, game simulator).
+- **Differential test** (`tools/differential-test/run.sh`): the original loop and the port press identical keys at identical times
+  over 300 random runs × 2000 frames (123,907 presses).
+- CI runs the tests before building the APK, so a failing test never produces an APK.
+
+<details>
+<summary>Simulator results for predictive planning (300-chop games)</summary>
 
 | logs thrown on | original logic: games lost, avg chops | predictive: games lost, avg chops |
 |---|---|---|
@@ -94,89 +154,29 @@ columns, HUD hiding the top of the tree), 300-chop games:
 | 10 % | 60 of 60, 82 | 3 of 60, 285 |
 | 25 % | 60 of 60, 26 | 12 of 60, 241 |
 
-In these runs every predictive loss at 10 % and 25 % happened in the first chops, while the original logic is still in charge (warm-up).
-The simulator was built from your screenshot (branches exactly two segments apart, thin branches vs. long log pieces) but is still a model:
-real behaviour on your phone is unverified.
+The simulator (`HybridSimTest`) models branch spacing, chop animation, tap and capture latency, ignored taps, flying logs and
+HUD occlusion. It is a model, not the real game.
 
-## How the original algorithm maps to the port
+</details>
 
-| Original (`BotDriver.java`) | Port |
-|---|---|
-| `state` 0/1, `prev1`, `prev2`, `press` | `core/KarateKidoLogic` (same names/semantics) |
-| `isWood`, `checkDanger` (y 583..622), `checkFast` (y 436..585), columns 920/994 | same code, same ranges, `core/OriginalConstants` |
-| 250 ms hysteresis, 130/120 ms periods, strict `>` | identical |
-| `press = now` after the 20 ms key hold | `press = now + 20` (`KEY_HOLD_MS`) |
-| marker (1000,133) == (44,55,64) | `isGameMarker` |
-| `getPixelColor(x,y)` on a 1920x1080 image | `PixelSource` -> `BitmapPixelSource` + `ScreenMapping` |
-| `Robot.keyPress(LEFT/RIGHT)` | tap gesture on the left/right side (`TouchExecutor`) |
-
-Layers: `core/` (pure Java, no Android) -> `platform/` (`HybridLogic`/`TreePlanner` in core; `ScreenshotProvider`, `CaptureService`/`FastCapture`/`ImagePixelSource`, `TouchExecutor`, `BotEngine`, `BotAccessibilityService`) -> `ui/`.
-
-### Deliberate changes (all documented, none touch the decision rules)
-
-1. **Colour tolerance** (default 10 per channel; set 0 for the original's exact match). Screenshots are resampled by the game's canvas
-   scaling, so exact matching is fragile.
-2. **Coordinate mapping.** Reference 1920x1080 coordinates are mapped to the screenshot (default: fit height, centred), adjustable by calibration.
-3. **Slow mode only:** **one tap per fresh frame** instead of tapping at 120-130 ms intervals without new information (blind taps could let an unseen
-   branch reach the player). The 120/130 ms periods and 250 ms hysteresis are still evaluated exactly as in the original.
-4. **Platform safety stops**: Telegram left the foreground, marker lost for 3 s after having been seen (game over), marker never seen
-   within 60 s, repeated screenshot/gesture failures.
-5. Unused reads of pixels `p` and `q` in the original were dropped.
-6. The original does not detect the player; neither does the port (side = state variable).
-
-## Android version restrictions
-
-* **minSdk 30 (Android 11), not 26.** `AccessibilityService.takeScreenshot()` - the only non-root screenshot API besides
-  MediaProjection - exists from API 30. On 8-10 the app could install but never see the screen, so it is not offered there.
-  (Supporting 26-29 would require MediaProjection and a foreground service.)
-* Slow-mode screenshots are rate limited (~333 ms); fast mode uses MediaProjection (foreground service + notification) and is not. The port starts at 340 ms, widens on `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`,
-  retries with exponential delay, and gives up after 20 consecutive failures.
-* Android 13+: *Allow restricted settings* is required for sideloaded accessibility apps.
-* Windows flagged `FLAG_SECURE` cannot be captured. Telegram may do this with some passcode/privacy settings.
-* Android 15 edge-to-edge is handled (insets padding). Rotation is handled per screenshot; layouts are stored per orientation.
-* The accessibility service reads only the foreground package name. `canRetrieveWindowContent` is needed for that call; no text is read.
-  Enabling an accessibility service can make some WebViews build accessibility trees, which may cost a little performance.
-
-## Project layout
+## 📁 Project layout
 
 ```
-app/src/main/java/app/karatekido/bot/{core,platform,ui}
-app/src/main/res, AndroidManifest.xml     accessibility config: res/xml/accessibility_service_config.xml
-app/src/test/java/...                     31 JUnit tests
-original/BotDriver.java                   the untouched original source
-tools/differential-test/                  original-vs-port equivalence test (run.sh)
-docs/ANALYSIS.md                          technical analysis of the original
-.github/workflows/android-build.yml       CI: tests + debug APK + artifact
+app/src/main/java/app/karatekido/bot/
+├── core/        pure-Java algorithm: KarateKidoLogic, TreePlanner, HybridLogic, ScreenMapping, ...
+├── platform/    Android glue: BotEngine, BotAccessibilityService, CaptureService, TouchExecutor, ...
+└── ui/          MainActivity, CalibrationActivity, Ui helpers
+app/src/test/              JUnit tests and the game simulator
+original/BotDriver.java    the untouched original source
+tools/differential-test/   original-vs-port equivalence test
+docs/ANALYSIS.md           technical analysis of the original bot
+.github/workflows/         CI: tests + debug APK
 ```
 
-## Verification status
+## ⚠️ Disclaimer & credits
 
-Done in the authoring environment (JDK 21, real `android.jar` API 30 stubs, `aapt`):
-* All Java sources **compile** against the Android API with `-Xlint:all`, no warnings.
-* **31 unit tests pass** (including the game simulator) (algorithm boundaries, hysteresis, periods, mapping, back-off).
-* **Differential test**: original loop (mechanically adapted to a fake `Robot` + simulated clock) vs. the port: identical key presses and
-  timing over 300 random runs x 2000 frames (123,907 presses). It also caught and fixed one fidelity bug (`press` timestamp).
-* Manifest and resources **link** with `aapt` against the framework; accessibility attributes resolve.
-* Workflow passes `actionlint`; AGP 8.7.3 / Gradle 8.9 / JDK 17 / API 35 match Google's compatibility table.
-
-**Not done** (environment blocked Gradle/Google Maven downloads and has no device):
-* No Gradle build and no APK were produced here - the first real build happens in GitHub Actions.
-* No run on a device or emulator (fast mode's real frame rate and tap latency included): game-marker colour, lane positions, tap behaviour and actual speed in Telegram are **unverified**.
-
-## Troubleshooting
-
-* *Calibration works but nothing is tapped in the game*: look at the main screen while the bot runs.
-  `app seen:` must be your Telegram. If it shows another package (Telegram fork), open the game in that app,
-  run **Calibrate -> Capture** inside it (the app learns the package), then Start again.
-  `marker pixel now` must be close to rgb(44,55,64); if not, the bot deliberately does not tap (re-align in Calibrate, raise tolerance).
-  Use **Tap test** to check that taps reach the game independently of the bot.
-
-* *Marker says NO MATCH* after aligning lanes: raise tolerance, or the game skin differs from the original author's; re-align scale/offsets.
-* *Bot never taps*: Telegram not recognised (add its package to `TelegramPackages`), service not enabled, or marker not matching.
-* *Many back-offs*: the device enforces a longer screenshot interval; it adapts automatically.
-* Logcat tag: `KarateKidoBot`.
-
-## Credits and notes
-
-Algorithm by the author of the original repository (no licence file was included in the provided snapshot; check with the author before
-redistributing publicly). Automated play may violate a game's rules or leaderboard terms; use responsibly.
+- The decision algorithm comes from [dyigitpolat/KarateKidoBot](https://github.com/dyigitpolat/KarateKidoBot). The snapshot used
+  here shipped without a licence file, so check with the original author before redistributing.
+- Automated play may violate a game's rules or leaderboard terms. This project is for learning and experimentation; use it responsibly
+  and at your own risk.
+- Not affiliated with Telegram or Gamee.

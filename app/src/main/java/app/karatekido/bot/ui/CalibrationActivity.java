@@ -21,6 +21,7 @@ import android.widget.Toast;
 
 import java.util.Locale;
 
+import app.karatekido.bot.R;
 import app.karatekido.bot.core.KarateKidoLogic;
 import app.karatekido.bot.core.ScreenMapping;
 import app.karatekido.bot.platform.BitmapPixelSource;
@@ -111,16 +112,11 @@ public class CalibrationActivity extends Activity {
         }
 
         private Button stepButton(String text, final int delta) {
-            final Button b = new Button(CalibrationActivity.this);
-            b.setText(text);
-            b.setAllCaps(false);
+            final Button b = Ui.button(CalibrationActivity.this, text,
+                    v -> set(Math.max(min, Math.min(max, get() + delta))));
             b.setPadding(0, 0, 0, 0);
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    set(Math.max(min, Math.min(max, get() + delta)));
-                }
-            });
+            b.setMinWidth(0);
+            b.setMinHeight(0);
             return b;
         }
 
@@ -146,38 +142,21 @@ public class CalibrationActivity extends Activity {
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        root.addView(Ui.text(this, "Calibration", 20, true));
+        root.addView(Ui.text(this, "Calibration", 22, true));
 
         final LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
-        final LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        buttons.addView(Ui.button(this, "Capture in 8 s", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                capture();
-            }
-        }), third);
-        buttons.addView(Ui.button(this, "Save", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                save();
-            }
-        }), third);
-        buttons.addView(Ui.button(this, "Defaults", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                resetSliders();
-            }
-        }), third);
-        root.addView(buttons, Ui.matchWrap(this, 4));
+        buttons.addView(Ui.button(this, "Capture in 8 s", v -> capture()), Ui.weighted(this, 3));
+        buttons.addView(Ui.primaryButton(this, "Save", v -> save()), Ui.weighted(this, 3));
+        buttons.addView(Ui.button(this, "Defaults", v -> resetSliders()), Ui.weighted(this, 3));
+        root.addView(buttons, Ui.matchWrap(this, 8));
 
-        statusText = Ui.text(this, "No screenshot yet.", 12, false);
+        statusText = Ui.muted(this, "No screenshot yet.", 12);
         root.addView(statusText, Ui.matchWrap(this, 2));
 
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setBackgroundColor(Color.rgb(30, 30, 30));
+        preview.setBackground(Ui.rounded(this, Ui.color(this, R.color.log_bg), Ui.color(this, R.color.card_stroke), 12));
         root.addView(preview, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 5f));
 

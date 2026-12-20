@@ -1,4 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#2C3740</color>
+
+    <!-- App palette (dark theme) -->
+    <color name="bg">#0F1419</color>
+    <color name="card">#1A222B</color>
+    <color name="card_stroke">#263340</color>
+    <color name="text">#E6EDF3</color>
+    <color name="text_muted">#8B98A5</color>
+    <color name="accent">#FF7A1A</color>
+    <color name="accent_pressed">#E66A10</color>
+    <color name="on_accent">#1A0E03</color>
+    <color name="button">#263340</color>
+    <color name="button_pressed">#33445A</color>
+    <color name="button_disabled">#161D25</color>
+    <color name="ok">#2ECC71</color>
+    <color name="warn">#F5B301</color>
+    <color name="bad">#FF5252</color>
+    <color name="log_bg">#0A0E12</color>
 </resources>
