@@ -5,7 +5,7 @@
 **An Android autoplayer for *Karate Kido* (Gamee) inside Telegram.**
 No root. No network access. Just screen pixels in, taps out.
 
-[![Android Build](https://github.com/YOUR_USERNAME/KidoBot/actions/workflows/android-build.yml/badge.svg)](https://github.com/YOUR_USERNAME/KidoBot/actions/workflows/android-build.yml)
+[![Android Build](https://github.com/Mohammadi-Matin/KidoBot/actions/workflows/android-build.yml/badge.svg)](https://github.com/Mohammadi-Matin/KidoBot/actions/workflows/android-build.yml)
 ![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
 ![Java 17](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white)
 ![No INTERNET permission](https://img.shields.io/badge/permissions-no%20internet-blue)
